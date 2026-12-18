@@ -1,6 +1,6 @@
 {
-  "version": "5.41",
+  "version": "5.42",
   "download_url": "https://raw.githubusercontent.com/duongtrai1993-lgtm/TKT-CAD/main/app_thong_ke_thep.py",
   "exe_url": "",
-  "changelog": "v5.41: Ho tro them API Key ChatGPT (OpenAI) & Claude (Anthropic)"
+  "changelog": "v5.42: Hien nut Cap nhat / Phien ban trong Gioi thieu cho ca ban EXE"
 }
