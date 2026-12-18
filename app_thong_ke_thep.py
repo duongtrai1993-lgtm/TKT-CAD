@@ -37,7 +37,8 @@ from openpyxl.drawing.xdr import XDRPositiveSize2D
 from openpyxl.chart import BarChart, Reference
 
 
-APP_VERSION = "5.38"
+APP_VERSION = "5.39"
+IS_FROZEN = bool(getattr(sys, "frozen", False))
 TRIAL_DAYS = 30
 AUTHOR_INFO = {
     "author": "Dương Trải (TKT-CAD)",
@@ -4476,13 +4477,15 @@ class AboutDialog(QDialog):
         c1 = QFrame()
         c1.setObjectName("Card")
         c1_lay = QVBoxLayout(c1)
-        for k, v, col in [
+        rows_info = [
             ("Tác giả", AUTHOR_INFO["author"], "#0F172A"),
             ("Phiên bản", f"v{APP_VERSION}", "#0F172A"),
             ("Trạng thái", st_msg, st_col),
             ("Mã máy", mid, "#1B365D"),
-            ("Kho GitHub", "duongtrai1993-lgtm/TKT-CAD", "#4F46E5"),
-        ]:
+        ]
+        if not IS_FROZEN:
+            rows_info.append(("Kho GitHub", "duongtrai1993-lgtm/TKT-CAD", "#4F46E5"))
+        for k, v, col in rows_info:
             row = QHBoxLayout()
             lk = QLabel(k); lk.setStyleSheet("color: #64748B;")
             lv = QLabel(v); lv.setStyleSheet(f"color: {col}; font-weight: 700;")
@@ -4513,7 +4516,8 @@ class AboutDialog(QDialog):
         bot.addWidget(btn_close)
         bot.addStretch()
         bot.addWidget(btn_lic)
-        bot.addWidget(btn_upd)
+        if not IS_FROZEN:
+            bot.addWidget(btn_upd)
         lay.addLayout(bot)
 
 
@@ -5251,6 +5255,8 @@ class RebarApp(QMainWindow):
         self.update_btn = QPushButton(f"🔄 Cập nhật (v{APP_VERSION})")
         self.update_btn.setObjectName("BlueBtn")
         self.update_btn.clicked.connect(lambda: UpdateDialog(self).exec())
+        if IS_FROZEN:
+            self.update_btn.setVisible(False)
 
         b_abt = QPushButton("ⓘ Giới thiệu")
         b_abt.setObjectName("TopDarkBtn")
@@ -5545,7 +5551,7 @@ class RebarApp(QMainWindow):
             ("Ctrl+W", lambda: self.only_warn_chk.setChecked(not self.only_warn_chk.isChecked())),
             ("Ctrl+1", lambda: self.check_nb.setCurrentIndex(0)),
             ("Ctrl+2", lambda: self.check_nb.setCurrentIndex(1)),
-            ("Ctrl+U", lambda: UpdateDialog(self).exec()),
+            ("Ctrl+U", lambda: UpdateDialog(self).exec() if not IS_FROZEN else None),
         ]
         for seq, fn in pairs:
             QShortcut(QKeySequence(seq), self, activated=fn)
@@ -6524,6 +6530,8 @@ class RebarApp(QMainWindow):
 
     # ---- Auto-Update ----
     def _startup_auto_check_update(self):
+        if IS_FROZEN:
+            return
         cfg = load_update_config()
         self.update_cfg = cfg
         if not cfg.get("auto_check_update") or not cfg.get("github_repo"):
