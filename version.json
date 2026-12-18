@@ -1,6 +1,6 @@
 {
-  "version": "5.34",
+  "version": "5.35",
   "download_url": "https://raw.githubusercontent.com/duongtrai1993-lgtm/TKT-CAD/main/app_thong_ke_thep.py",
   "exe_url": "",
-  "changelog": "v5.34: Nang cap giao dien PySide6 (giu nguyen 100% chuc nang & phim tat)"
+  "changelog": "v5.35: Them tinh nang Nhom lai cau kien (tu dong & thu cong)"
 }
