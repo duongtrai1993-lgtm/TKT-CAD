@@ -2784,7 +2784,7 @@ def is_newer_version(remote_ver: str, current_ver: str = APP_VERSION) -> bool:
 def load_update_config() -> dict:
     import json
     cfg = {
-        "github_repo": "",
+        "github_repo": "duongtrai1993-lgtm/TKT-CAD",
         "github_branch": "main",
         "github_file": "app_thong_ke_thep.py",
         "github_token": "",
@@ -4943,7 +4943,7 @@ class UpdateDialog(QDialog):
 
         row_b = QHBoxLayout()
         self.b_chk = QPushButton("🔍 Kiểm tra ngay"); self.b_chk.setObjectName("BlueBtn"); self.b_chk.clicked.connect(self._on_check)
-        self.b_app = QPushButton("⬇ Cập nhật & Khởi động lại"); self.b_app.setObjectName("ExcelBtn"); self.b_app.clicked.connect(self._on_apply)
+        self.b_app = QPushButton("⬇ Cập nhật và Khởi động lại"); self.b_app.setObjectName("ExcelBtn"); self.b_app.clicked.connect(self._on_apply)
         b_save = QPushButton("💾 Lưu cấu hình"); b_save.clicked.connect(self._on_save)
         b_rb = QPushButton("↩ Bản cũ (.bak)"); b_rb.clicked.connect(self._on_rollback)
         row_b.addWidget(self.b_chk); row_b.addWidget(self.b_app); row_b.addWidget(b_save); row_b.addWidget(b_rb)
