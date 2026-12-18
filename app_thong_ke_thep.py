@@ -37,7 +37,7 @@ from openpyxl.drawing.xdr import XDRPositiveSize2D
 from openpyxl.chart import BarChart, Reference
 
 
-APP_VERSION = "5.40"
+APP_VERSION = "5.41"
 IS_FROZEN = bool(getattr(sys, "frozen", False))
 TRIAL_DAYS = 1
 AUTHOR_INFO = {
@@ -2356,11 +2356,16 @@ def load_ai_config() -> dict:
     import json
     env_k = os.environ.get("GEMINI_API_KEY", "").strip()
     cfg = {
+        "provider": "gemini",
         "api_key": env_k,
         "api_keys": [env_k] if env_k else [],
         "model": "gemini-3.0-flash",
         "thinking_level": "high",
         "models_cache": list(DEFAULT_GEMINI_MODELS),
+        "openai_api_key": os.environ.get("OPENAI_API_KEY", "").strip(),
+        "openai_model": "gpt-4o-mini",
+        "claude_api_key": os.environ.get("ANTHROPIC_API_KEY", "").strip(),
+        "claude_model": "claude-sonnet-4-5-20250929",
         "mode": "offline",
         "fast_mode": True,
         "extra_prompt": "Kiểm tra thật kỹ nhé",
@@ -2376,8 +2381,12 @@ def load_ai_config() -> dict:
                         cfg[k] = saved[k]
         except Exception:
             pass
+    if cfg.get("provider") not in ("gemini", "openai", "claude"):
+        cfg["provider"] = "gemini"
     cfg["api_keys"] = _normalize_key_list(cfg.get("api_key", ""), cfg.get("api_keys", []))
     cfg["api_key"] = cfg["api_keys"][0] if cfg["api_keys"] else ""
+    cfg["openai_api_key"] = str(cfg.get("openai_api_key") or "").strip()
+    cfg["claude_api_key"] = str(cfg.get("claude_api_key") or "").strip()
     if cfg.get("thinking_level") not in ("low", "medium", "high"):
         cfg["thinking_level"] = "high"
     if not isinstance(cfg.get("models_cache"), list) or not cfg["models_cache"]:
@@ -2596,6 +2605,81 @@ def _extract_ai_suggested_fixes(raw_text: str):
     return clean_text, fixes
 
 
+def call_openai_text_api(api_key: str, prompt_text: str, model: str = "gpt-4o-mini", timeout: int = 50) -> str:
+    import json, urllib.request, urllib.error
+    k = (api_key or "").strip()
+    if not k:
+        raise ValueError("Chưa nhập OpenAI (ChatGPT) API Key.")
+    payload = {
+        "model": (model or "gpt-4o-mini").strip(),
+        "messages": [{"role": "user", "content": prompt_text}],
+        "temperature": 0.15,
+    }
+    req = urllib.request.Request(
+        "https://api.openai.com/v1/chat/completions",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Authorization": f"Bearer {k}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            choices = data.get("choices") or []
+            if choices:
+                return str((choices[0].get("message") or {}).get("content") or "").strip()
+            return ""
+    except urllib.error.HTTPError as he:
+        err_detail = he.read().decode("utf-8", errors="ignore")
+        raise RuntimeError(f"Lỗi ChatGPT / OpenAI API (HTTP {he.code}): {err_detail[:350]}")
+    except Exception as exc:
+        raise RuntimeError(f"Lỗi kết nối OpenAI API: {exc}")
+
+
+def call_claude_text_api(api_key: str, prompt_text: str, model: str = "claude-sonnet-4-5-20250929", timeout: int = 50) -> str:
+    import json, urllib.request, urllib.error
+    k = (api_key or "").strip()
+    if not k:
+        raise ValueError("Chưa nhập Anthropic (Claude) API Key.")
+    payload = {
+        "model": (model or "claude-sonnet-4-5-20250929").strip(),
+        "max_tokens": 2048,
+        "temperature": 0.15,
+        "messages": [{"role": "user", "content": prompt_text}],
+    }
+    req = urllib.request.Request(
+        "https://api.anthropic.com/v1/messages",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "x-api-key": k,
+            "anthropic-version": "2023-06-01",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            parts = [b.get("text", "") for b in (data.get("content") or []) if b.get("type") == "text"]
+            return "\n".join(parts).strip()
+    except urllib.error.HTTPError as he:
+        err_detail = he.read().decode("utf-8", errors="ignore")
+        raise RuntimeError(f"Lỗi Claude / Anthropic API (HTTP {he.code}): {err_detail[:350]}")
+    except Exception as exc:
+        raise RuntimeError(f"Lỗi kết nối Claude API: {exc}")
+
+
+def call_ai_text_api(provider: str, api_key: str, prompt_text: str, model: str = "", timeout: int = 50, backup_keys=None, log_fn=None) -> str:
+    p = (provider or "gemini").strip().lower()
+    if p == "openai":
+        return call_openai_text_api(api_key, prompt_text, model=model or "gpt-4o-mini", timeout=timeout)
+    if p == "claude":
+        return call_claude_text_api(api_key, prompt_text, model=model or "claude-sonnet-4-5-20250929", timeout=timeout)
+    return call_gemini_text_api(
+        api_key, prompt_text, model=model or "gemini-3.0-flash",
+        timeout=timeout, auto_fallback=True, backup_keys=backup_keys, log_fn=log_fn
+    )
+
+
 def analyze_dxf_online_with_key(
     api_key: str,
     dxf_path: str,
@@ -2606,6 +2690,7 @@ def analyze_dxf_online_with_key(
     thinking_level: str = "high",
     backup_keys=None,
     log_fn=print,
+    provider: str = "gemini",
 ):
     """
     Rà soát online bảng thống kê cốt thép bằng Gemini API.
@@ -2661,13 +2746,13 @@ def analyze_dxf_online_with_key(
         + "\n".join(summary_lines)
     )
 
-    raw_out = call_gemini_text_api(
-        api_key, prompt_text, model=model, timeout=50,
-        auto_fallback=True, backup_keys=backup_keys, log_fn=log_fn
+    raw_out = call_ai_text_api(
+        provider=provider, api_key=api_key, prompt_text=prompt_text,
+        model=model, timeout=50, backup_keys=backup_keys, log_fn=log_fn
     )
     clean_text, fixes = _extract_ai_suggested_fixes(raw_out)
     if clean_text:
-        log_fn(f"[AI Online - {model}] Kết quả rà soát ({len(fixes)} gợi ý sửa 1 chạm):")
+        log_fn(f"[AI Online - {provider.upper()} / {model}] Kết quả rà soát ({len(fixes)} gợi ý sửa 1 chạm):")
         for ln in clean_text.splitlines():
             if ln.strip():
                 log_fn(f"  {ln.strip()}")
@@ -2686,6 +2771,7 @@ def ai_online_supplement_from_cad_texts(
     thinking_level: str = "high",
     backup_keys=None,
     log_fn=print,
+    provider: str = "gemini",
 ):
     import json
 
@@ -2708,9 +2794,9 @@ def ai_online_supplement_from_cad_texts(
             '[{"disp_name":"Tên cấu kiện (SL=1)","beam_code":"Mã CK","sl":1,"items":[{"sh":"1","dia":16,"L":4500,"cnt_per_ck":2,"stype":"straight","dims":{"F":4500},"note":"Ghi chú","x":0.0,"y":0.0}]}]\n'
             f"Yêu cầu phụ: {extra_prompt}\n\nDữ liệu CAD:\n{raw_block}"
         )
-        raw_reply = call_gemini_text_api(
-            api_key, extract_prompt, model=model, timeout=55,
-            auto_fallback=True, backup_keys=backup_keys, log_fn=log_fn
+        raw_reply = call_ai_text_api(
+            provider=provider, api_key=api_key, prompt_text=extract_prompt,
+            model=model, timeout=55, backup_keys=backup_keys, log_fn=log_fn
         )
         m_json = re.search(r"\[[\s\S]*\]", raw_reply)
         if m_json:
@@ -2738,6 +2824,7 @@ def ai_online_supplement_from_cad_texts(
         thinking_level=thinking_level,
         backup_keys=backup_keys,
         log_fn=log_fn,
+        provider=provider,
     )
     return components, report, fixes, row_lookup
 
@@ -4516,7 +4603,8 @@ class AboutDialog(QDialog):
         bot.addWidget(btn_close)
         bot.addStretch()
         bot.addWidget(btn_lic)
-        bot.addWidget(btn_upd)
+        if not IS_FROZEN:
+            bot.addWidget(btn_upd)
         lay.addLayout(bot)
 
 
@@ -4736,23 +4824,37 @@ class AIConfigDialog(QDialog):
     def __init__(self, parent_app):
         super().__init__(parent_app)
         self.papp = parent_app
-        self.setWindowTitle("Cài đặt AI Online — Gemini API (Hỗ trợ xoay vòng nhiều Key)")
-        self.setFixedSize(640, 390)
+        self.setWindowTitle("Cài đặt AI Online — Gemini / ChatGPT / Claude")
+        self.setFixedSize(660, 440)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 14, 18, 14)
         lay.setSpacing(8)
-        info = QLabel("Nhập Gemini API Key (lấy tại aistudio.google.com → Get API key).\nKey chỉ lưu cục bộ trong ai_config.json. Thêm Key dự phòng để tự xoay vòng khi gặp 429.")
-        info.setStyleSheet("color: #334155;")
-        lay.addWidget(info)
 
-        g = QGridLayout()
+        top_prov = QHBoxLayout()
+        top_prov.addWidget(QLabel("Nhà cung cấp AI đang dùng:"))
+        self.c_provider = QComboBox()
+        self.c_provider.addItem("Gemini (Google AI Studio)", "gemini")
+        self.c_provider.addItem("ChatGPT (OpenAI API)", "openai")
+        self.c_provider.addItem("Claude (Anthropic API)", "claude")
+        cur_p = parent_app.ai_provider_val or "gemini"
+        idx_p = self.c_provider.findData(cur_p)
+        if idx_p >= 0:
+            self.c_provider.setCurrentIndex(idx_p)
+        top_prov.addWidget(self.c_provider, 1)
+        lay.addLayout(top_prov)
+
+        self.tabs = QTabWidget()
+
+        # --- TAB 1: GEMINI ---
+        t_gem = QWidget()
+        g = QGridLayout(t_gem)
         g.addWidget(QLabel("Gemini API Key:"), 0, 0)
         self.e_key = QLineEdit(parent_app.api_key_val)
         self.e_key.setEchoMode(QLineEdit.Password)
         g.addWidget(self.e_key, 0, 1, 1, 2)
         chk_show = QCheckBox("Hiện")
-        chk_show.stateChanged.connect(lambda s: self.e_key.setEchoMode(QLineEdit.Normal if chk_show.isChecked() else QLineEdit.Password))
+        chk_show.stateChanged.connect(lambda: self.e_key.setEchoMode(QLineEdit.Normal if chk_show.isChecked() else QLineEdit.Password))
         g.addWidget(chk_show, 0, 3)
 
         g.addWidget(QLabel("Key dự phòng\n(mỗi dòng 1 key):"), 1, 0)
@@ -4763,7 +4865,7 @@ class AIConfigDialog(QDialog):
             self.t_backup.setPlainText("\n".join(extra))
         g.addWidget(self.t_backup, 1, 1, 1, 3)
 
-        g.addWidget(QLabel("Model AI:"), 2, 0)
+        g.addWidget(QLabel("Model Gemini:"), 2, 0)
         self.c_model = QComboBox()
         self.c_model.setEditable(True)
         mdl_list = list(parent_app.models_cache or DEFAULT_GEMINI_MODELS)
@@ -4779,16 +4881,60 @@ class AIConfigDialog(QDialog):
 
         b_fetch = QPushButton("🔄 Tải DS Model"); b_fetch.setObjectName("TopDarkBtn"); b_fetch.clicked.connect(self._on_fetch)
         g.addWidget(b_fetch, 2, 3)
-        lay.addLayout(g)
+
+        b_auto = QPushButton("✨ Tự tìm Model Gemini rảnh"); b_auto.setObjectName("PurpleBtn"); b_auto.clicked.connect(self._on_auto)
+        g.addWidget(b_auto, 3, 1, 1, 3)
+        self.tabs.addTab(t_gem, "Google Gemini")
+
+        # --- TAB 2: CHATGPT (OPENAI) ---
+        t_gpt = QWidget()
+        g2 = QGridLayout(t_gpt)
+        g2.addWidget(QLabel("OpenAI API Key\n(sk-...):"), 0, 0)
+        self.e_oai_key = QLineEdit(parent_app.openai_key_val)
+        self.e_oai_key.setEchoMode(QLineEdit.Password)
+        g2.addWidget(self.e_oai_key, 0, 1)
+        chk_oai = QCheckBox("Hiện")
+        chk_oai.stateChanged.connect(lambda: self.e_oai_key.setEchoMode(QLineEdit.Normal if chk_oai.isChecked() else QLineEdit.Password))
+        g2.addWidget(chk_oai, 0, 2)
+
+        g2.addWidget(QLabel("Model ChatGPT:"), 1, 0)
+        self.c_oai_model = QComboBox(); self.c_oai_model.setEditable(True)
+        self.c_oai_model.addItems(["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1", "o4-mini"])
+        self.c_oai_model.setCurrentText(parent_app.openai_model_val or "gpt-4o-mini")
+        g2.addWidget(self.c_oai_model, 1, 1, 1, 2)
+        g2.setRowStretch(2, 1)
+        self.tabs.addTab(t_gpt, "ChatGPT (OpenAI)")
+
+        # --- TAB 3: CLAUDE (ANTHROPIC) ---
+        t_cla = QWidget()
+        g3 = QGridLayout(t_cla)
+        g3.addWidget(QLabel("Claude API Key\n(sk-ant-...):"), 0, 0)
+        self.e_cla_key = QLineEdit(parent_app.claude_key_val)
+        self.e_cla_key.setEchoMode(QLineEdit.Password)
+        g3.addWidget(self.e_cla_key, 0, 1)
+        chk_cla = QCheckBox("Hiện")
+        chk_cla.stateChanged.connect(lambda: self.e_cla_key.setEchoMode(QLineEdit.Normal if chk_cla.isChecked() else QLineEdit.Password))
+        g3.addWidget(chk_cla, 0, 2)
+
+        g3.addWidget(QLabel("Model Claude:"), 1, 0)
+        self.c_cla_model = QComboBox(); self.c_cla_model.setEditable(True)
+        self.c_cla_model.addItems(["claude-sonnet-4-5-20250929", "claude-3-5-haiku-latest", "claude-3-7-sonnet-latest", "claude-opus-4-1-20250805"])
+        self.c_cla_model.setCurrentText(parent_app.claude_model_val or "claude-sonnet-4-5-20250929")
+        g3.addWidget(self.c_cla_model, 1, 1, 1, 2)
+        g3.setRowStretch(2, 1)
+        self.tabs.addTab(t_cla, "Claude (Anthropic)")
+
+        self.tabs.setCurrentIndex({"gemini": 0, "openai": 1, "claude": 2}.get(cur_p, 0))
+        self.c_provider.currentIndexChanged.connect(lambda i: self.tabs.setCurrentIndex(i))
+        lay.addWidget(self.tabs)
 
         btns = QHBoxLayout()
-        b_auto = QPushButton("✨ Tự tìm Model rảnh"); b_auto.setObjectName("PurpleBtn"); b_auto.clicked.connect(self._on_auto)
         b_test = QPushButton("🔌 Test kết nối"); b_test.setObjectName("TealBtn"); b_test.clicked.connect(self._on_test)
         b_save = QPushButton("💾 Lưu & Bật AI Online"); b_save.setObjectName("BlueBtn"); b_save.clicked.connect(self._on_save)
-        btns.addWidget(b_auto); btns.addWidget(b_test); btns.addWidget(b_save)
+        btns.addWidget(b_test); btns.addWidget(b_save)
         lay.addLayout(btns)
 
-        self.lbl_st = QLabel("Mẹo: Nhập thêm 1-2 Key dự phòng để tự xoay vòng khi chạm hạn mức 429.")
+        self.lbl_st = QLabel("Tất cả Key chỉ lưu cục bộ trong ai_config.json ngay trên máy bạn.")
         self.lbl_st.setWordWrap(True)
         lay.addWidget(self.lbl_st)
 
@@ -4830,30 +4976,51 @@ class AIConfigDialog(QDialog):
             self.lbl_st.setText(f"Lỗi: {exc}")
 
     def _on_test(self):
-        ks = self._keys()
-        m = self.c_model.currentText().strip()
-        if not ks or not m:
-            self.lbl_st.setText("Nhập API Key và Model trước.")
-            return
+        prov = self.c_provider.currentData() or "gemini"
         try:
-            ans = test_gemini_api_key(ks[0], model=m, backup_keys=ks[1:])
-            self.lbl_st.setText(f"Kết nối THÀNH CÔNG ({m})! Phản hồi: {ans}")
+            if prov == "openai":
+                ans = call_openai_text_api(self.e_oai_key.text().strip(), "Trả lời đúng 2 chữ: OK", model=self.c_oai_model.currentText().strip(), timeout=20)
+                self.lbl_st.setText(f"Kết nối ChatGPT THÀNH CÔNG! Phản hồi: {ans}")
+            elif prov == "claude":
+                ans = call_claude_text_api(self.e_cla_key.text().strip(), "Trả lời đúng 2 chữ: OK", model=self.c_cla_model.currentText().strip(), timeout=20)
+                self.lbl_st.setText(f"Kết nối Claude THÀNH CÔNG! Phản hồi: {ans}")
+            else:
+                ks = self._keys()
+                m = self.c_model.currentText().strip()
+                if not ks or not m:
+                    self.lbl_st.setText("Nhập Gemini API Key và Model trước.")
+                    return
+                ans = test_gemini_api_key(ks[0], model=m, backup_keys=ks[1:])
+                self.lbl_st.setText(f"Kết nối Gemini THÀNH CÔNG ({m})! Phản hồi: {ans}")
         except Exception as exc:
             self.lbl_st.setText(f"Lỗi kết nối: {exc}")
 
     def _on_save(self):
+        prov = self.c_provider.currentData() or "gemini"
         ks = self._keys()
         m = self.c_model.currentText().strip() or "gemini-3.0-flash"
         l = self.c_lvl.currentText().strip() or "high"
+        oai_k = self.e_oai_key.text().strip()
+        oai_m = self.c_oai_model.currentText().strip() or "gpt-4o-mini"
+        cla_k = self.e_cla_key.text().strip()
+        cla_m = self.c_cla_model.currentText().strip() or "claude-sonnet-4-5-20250929"
+
+        self.papp.ai_provider_val = prov
         self.papp.api_keys_list = ks
         self.papp.api_key_val = ks[0] if ks else ""
         self.papp.ai_model_val = m
         self.papp.thinking_level_val = l
-        if ks:
+        self.papp.openai_key_val = oai_k
+        self.papp.openai_model_val = oai_m
+        self.papp.claude_key_val = cla_k
+        self.papp.claude_model_val = cla_m
+
+        has_active_key = bool((prov == "gemini" and ks) or (prov == "openai" and oai_k) or (prov == "claude" and cla_k))
+        if has_active_key:
             self.papp.rb_online.setChecked(True)
         self.papp._save_current_ai_prefs()
         self.papp._refresh_ai_status_badge()
-        self.papp.log(f"[Phiên AI] Đã lưu & bật AI Online | Model={m} | Mức={l} | Số Key={len(ks)}")
+        self.papp.log(f"[Phiên AI] Đã lưu cấu hình | Đang chọn: {prov.upper()}")
         self.accept()
 
 
@@ -5125,11 +5292,16 @@ class RebarApp(QMainWindow):
         self.setAcceptDrops(True)
 
         self.ai_cfg = load_ai_config()
+        self.ai_provider_val = self.ai_cfg.get("provider", "gemini")
         self.api_keys_list = list(self.ai_cfg.get("api_keys") or [])
         self.api_key_val = self.api_keys_list[0] if self.api_keys_list else self.ai_cfg.get("api_key", "")
         self.ai_model_val = self.ai_cfg.get("model", "gemini-3.0-flash")
         self.thinking_level_val = self.ai_cfg.get("thinking_level", "high")
         self.models_cache = list(self.ai_cfg.get("models_cache") or DEFAULT_GEMINI_MODELS)
+        self.openai_key_val = self.ai_cfg.get("openai_api_key", "")
+        self.openai_model_val = self.ai_cfg.get("openai_model", "gpt-4o-mini")
+        self.claude_key_val = self.ai_cfg.get("claude_api_key", "")
+        self.claude_model_val = self.ai_cfg.get("claude_model", "claude-sonnet-4-5-20250929")
 
         self._all_cad_components = []
         self._filtered_cad_components = []
@@ -5209,7 +5381,7 @@ class RebarApp(QMainWindow):
         lay.addWidget(lbl)
 
         self.mode_grp = QButtonGroup(self)
-        self.rb_online = QRadioButton("🌐 AI Online (Gemini)")
+        self.rb_online = QRadioButton("🌐 AI Online")
         self.rb_online.setStyleSheet("color: #38BDF8; font-weight: 700;")
         self.rb_offline = QRadioButton("💻 Offline CAD (Không cần mạng)")
         self.rb_offline.setStyleSheet("color: #CBD5E1; font-weight: 700;")
@@ -5596,29 +5768,43 @@ class RebarApp(QMainWindow):
         keys_all = _normalize_key_list(self.api_key_val, self.api_keys_list)
         self.api_keys_list = keys_all
         self.api_key_val = keys_all[0] if keys_all else ""
+        self.ai_cfg["provider"] = self.ai_provider_val or "gemini"
         self.ai_cfg["api_keys"] = keys_all
         self.ai_cfg["api_key"] = self.api_key_val
         self.ai_cfg["model"] = self.ai_model_val or "gemini-3.0-flash"
         self.ai_cfg["thinking_level"] = self.thinking_level_val or "high"
         self.ai_cfg["models_cache"] = list(self.models_cache or DEFAULT_GEMINI_MODELS)
+        self.ai_cfg["openai_api_key"] = self.openai_key_val
+        self.ai_cfg["openai_model"] = self.openai_model_val or "gpt-4o-mini"
+        self.ai_cfg["claude_api_key"] = self.claude_key_val
+        self.ai_cfg["claude_model"] = self.claude_model_val or "claude-sonnet-4-5-20250929"
         self.ai_cfg["mode"] = "online" if self.rb_online.isChecked() else "offline"
         self.ai_cfg["fast_mode"] = self.fast_mode_chk.isChecked()
         self.ai_cfg["extra_prompt"] = self.extra_prompt_edit.text().strip()
         save_ai_config(self.ai_cfg)
 
+    def _get_active_ai_creds(self):
+        prov = self.ai_provider_val or "gemini"
+        if prov == "openai":
+            return "openai", self.openai_key_val.strip(), [], (self.openai_model_val or "gpt-4o-mini")
+        if prov == "claude":
+            return "claude", self.claude_key_val.strip(), [], (self.claude_model_val or "claude-sonnet-4-5-20250929")
+        ks = _normalize_key_list(self.api_key_val, self.api_keys_list)
+        return "gemini", (ks[0] if ks else ""), ks[1:], (self.ai_model_val or "gemini-3.0-flash")
+
     def _refresh_ai_status_badge(self):
         is_on = self.rb_online.isChecked()
-        keys_cnt = len(_normalize_key_list(self.api_key_val, self.api_keys_list))
-        mdl = self.ai_model_val or "gemini-3.0-flash"
+        prov, api_k, b_keys, mdl = self._get_active_ai_creds()
+        pname = {"gemini": "Gemini", "openai": "ChatGPT", "claude": "Claude"}.get(prov, "AI")
         if not is_on:
             self.ai_status_lbl.setText("• Offline CAD")
             self.ai_status_lbl.setStyleSheet("color: #CBD5E1; font-weight: 700;")
-        elif keys_cnt > 0:
-            k_tag = f" | {keys_cnt} Key" if keys_cnt > 1 else ""
-            self.ai_status_lbl.setText(f"• Sẵn sàng ({mdl}{k_tag})")
+        elif api_k:
+            k_tag = f" | {1 + len(b_keys)} Key" if b_keys else ""
+            self.ai_status_lbl.setText(f"• {pname}: {mdl}{k_tag}")
             self.ai_status_lbl.setStyleSheet("color: #4ADE80; font-weight: 700;")
         else:
-            self.ai_status_lbl.setText("• Chưa cài API Key")
+            self.ai_status_lbl.setText(f"• Chưa cài Key {pname}")
             self.ai_status_lbl.setStyleSheet("color: #FBBF24; font-weight: 700;")
 
     def _on_mode_changed(self):
@@ -6289,11 +6475,10 @@ class RebarApp(QMainWindow):
         self._save_current_ai_prefs()
         mode_sh = "link_all" if self.link_sh_chk.isChecked() else "none"
         read_mode = "online" if self.rb_online.isChecked() else "offline"
-        ks = _normalize_key_list(self.api_key_val, self.api_keys_list)
-        api_k, b_keys = (ks[0], ks[1:]) if ks else ("", [])
-        mdl, t_lvl = self.ai_model_val or "gemini-3.0-flash", self.thinking_level_val or "high"
+        prov, api_k, b_keys, mdl = self._get_active_ai_creds()
+        t_lvl = self.thinking_level_val or "high"
         extra_p, fast_m = self.extra_prompt_edit.text().strip(), self.fast_mode_chk.isChecked()
-        self.log(f"[Đọc CAD - {'AI Online' if read_mode == 'online' else 'Offline CAD'}] Đang xử lý {len(dxf_list)} file...")
+        self.log(f"[Đọc CAD - {'AI Online (' + prov.upper() + ')' if read_mode == 'online' else 'Offline CAD'}] Đang xử lý {len(dxf_list)} file...")
 
         def _w():
             try:
@@ -6305,7 +6490,7 @@ class RebarApp(QMainWindow):
                         try:
                             comps, _, _, _ = ai_online_supplement_from_cad_texts(
                                 api_key=api_k, dxf_path=real_p, components=comps, extra_prompt=extra_p,
-                                fast_mode=fast_m, model=mdl, thinking_level=t_lvl, backup_keys=b_keys, log_fn=self.log
+                                fast_mode=fast_m, model=mdl, thinking_level=t_lvl, backup_keys=b_keys, log_fn=self.log, provider=prov
                             )
                         except Exception as ai_exc:
                             self.log(f"[CẢNH BÁO AI ONLINE] {ai_exc}")
@@ -6380,9 +6565,9 @@ class RebarApp(QMainWindow):
 
     def online_key_action(self):
         self._save_current_ai_prefs()
-        ks = _normalize_key_list(self.api_key_val, self.api_keys_list)
-        if not ks:
-            QMessageBox.warning(self, "Chưa có API Key", "Vui lòng bấm '⚙ Phiên AI / Key' để nhập Gemini API Key.")
+        prov, api_k, b_keys, mdl = self._get_active_ai_creds()
+        if not api_k:
+            QMessageBox.warning(self, "Chưa có API Key", f"Vui lòng bấm '⚙ Phiên AI / Key' để nhập API Key cho {prov.upper()}.")
             AIConfigDialog(self).exec()
             return
         dxf_list = [p.strip() for p in self.dxf_edit.text().split(";") if p.strip() and os.path.exists(p.strip())]
@@ -6390,28 +6575,28 @@ class RebarApp(QMainWindow):
         if not comps_ready and not dxf_list:
             QMessageBox.warning(self, "Chưa có dữ liệu", "Vui lòng chọn file CAD hoặc nạp dữ liệu vào bảng trước.")
             return
-        mdl, t_lvl = self.ai_model_val or "gemini-3.0-flash", self.thinking_level_val or "high"
+        t_lvl = self.thinking_level_val or "high"
         extra_p, fast_m = self.extra_prompt_edit.text().strip(), self.fast_mode_chk.isChecked()
         self.ai_audit_btn.setEnabled(False)
-        self.log(f"[AI Soát lỗi] Đang gửi bảng sang {mdl}...")
+        self.log(f"[AI Soát lỗi - {prov.upper()}] Đang gửi bảng sang {mdl}...")
 
         def _w():
             try:
                 if comps_ready:
                     src_p = dxf_list[0] if dxf_list else "Bang_Thong_Ke_CAD.dxf"
                     rep, fixes, r_lookup = analyze_dxf_online_with_key(
-                        api_key=ks[0], dxf_path=src_p, components=comps_ready, extra_prompt=extra_p,
-                        fast_mode=fast_m, model=mdl, thinking_level=t_lvl, backup_keys=ks[1:], log_fn=self.log
+                        api_key=api_k, dxf_path=src_p, components=comps_ready, extra_prompt=extra_p,
+                        fast_mode=fast_m, model=mdl, thinking_level=t_lvl, backup_keys=b_keys, log_fn=self.log, provider=prov
                     )
                 else:
                     real_p = convert_dwg_to_dxf(dxf_list[0], log_fn=self.log) if dxf_list[0].lower().endswith(".dwg") else dxf_list[0]
                     comps = link_rebar_by_sh(parse_dxf_components(real_p), mode=("link_all" if self.link_sh_chk.isChecked() else "none"))
                     rep, fixes, r_lookup = analyze_dxf_online_with_key(
-                        api_key=ks[0], dxf_path=real_p, components=comps, extra_prompt=extra_p,
-                        fast_mode=fast_m, model=mdl, thinking_level=t_lvl, backup_keys=ks[1:], log_fn=self.log
+                        api_key=api_k, dxf_path=real_p, components=comps, extra_prompt=extra_p,
+                        fast_mode=fast_m, model=mdl, thinking_level=t_lvl, backup_keys=b_keys, log_fn=self.log, provider=prov
                     )
                 if rep or fixes:
-                    self.signals.ai_report.emit(rep, mdl, fixes, r_lookup)
+                    self.signals.ai_report.emit(rep, f"{prov.upper()} / {mdl}", fixes, r_lookup)
             except Exception as exc:
                 self.signals.ai_error.emit(str(exc))
             finally:
