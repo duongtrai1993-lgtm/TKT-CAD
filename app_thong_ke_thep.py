@@ -37,7 +37,7 @@ from openpyxl.drawing.xdr import XDRPositiveSize2D
 from openpyxl.chart import BarChart, Reference
 
 
-APP_VERSION = "5.33"
+APP_VERSION = "5.34"
 
 
 # ==============================================================================
@@ -3930,7 +3930,7 @@ def export_multiple_dxf_workbook(dxf_paths, out_xlsx_path: str, stock_mm: int = 
     )
 
 
-def draw_rebar_shape_on_canvas(canvas: tk.Canvas, stype: str, dims: dict, custom_pts=None):
+def draw_rebar_shape_on_canvas(canvas, stype: str, dims: dict, custom_pts=None):
     """Vẽ hình dạng uốn cốt thép 1:1 trực tiếp trên Tkinter Canvas kèm số kích thước từng đoạn."""
     canvas.delete("all")
     w = max(320, int(canvas.winfo_width() or 360))
@@ -4084,578 +4084,252 @@ def _tree_sort_key(val_str: str, is_numeric: bool = False):
     return (0, nat)
 
 
-class RebarApp:
-    def __init__(self, root: tk.Tk):
-        self.root = root
-        self.root.title(f"App Thống Kê Cốt Thép CAD PRO v{APP_VERSION} — Auto-Update GitHub + Phím Tắt + 83 Hình KATA")
-        self.root.geometry("1240x820")
-        self.root.minsize(1060, 700)
-        self.root.resizable(True, True)
-
-        self.ai_cfg = load_ai_config()
-
-        style = ttk.Style()
-        try:
-            style.theme_use("clam")
-        except Exception:
-            pass
-        style.configure("Treeview.Heading", background="#1B365D", foreground="#FFFFFF", font=("Segoe UI", 9.5, "bold"), padding=(4, 5))
-        style.configure("Treeview", rowheight=26, font=("Segoe UI", 9.5), background="#FFFFFF", foreground="#0F172A", fieldbackground="#FFFFFF")
-        style.map("Treeview", background=[("selected", "#DBEAFE")], foreground=[("selected", "#1E3A8A")])
-
-        # ======================================================================
-        # THANH TOP BAR HYBRID: CHẾ ĐỘ OFFLINE / ONLINE GIỐNG BÊN TKT ẢNH
-        # ======================================================================
-        top_bar = tk.Frame(root, bg="#0F172A", padx=12, pady=7)
-        top_bar.pack(fill="x")
-
-        tk.Label(
-            top_bar, text="Chế độ đọc CAD:", font=("Segoe UI", 9, "bold"),
-            bg="#0F172A", fg="#E2E8F0"
-        ).pack(side="left", padx=(0, 6))
-
-        self.read_mode_var = tk.StringVar(value=self.ai_cfg.get("mode", "offline"))
-
-        tk.Radiobutton(
-            top_bar,
-            text="🌐 AI Online (Gemini — Siêu thông minh)",
-            variable=self.read_mode_var,
-            value="online",
-            font=("Segoe UI", 9, "bold"),
-            bg="#0F172A", fg="#38BDF8",
-            selectcolor="#1E293B",
-            activebackground="#0F172A", activeforeground="#7DD3FC",
-            cursor="hand2",
-            command=self._on_mode_changed,
-        ).pack(side="left", padx=(0, 8))
-
-        tk.Radiobutton(
-            top_bar,
-            text="💻 Offline CAD (Không cần mạng)",
-            variable=self.read_mode_var,
-            value="offline",
-            font=("Segoe UI", 9, "bold"),
-            bg="#0F172A", fg="#CBD5E1",
-            selectcolor="#1E293B",
-            activebackground="#0F172A", activeforeground="#FFFFFF",
-            cursor="hand2",
-            command=self._on_mode_changed,
-        ).pack(side="left", padx=(0, 12))
-
-        tk.Label(
-            top_bar, text="Lệnh phụ:", font=("Segoe UI", 9),
-            bg="#0F172A", fg="#CBD5E1"
-        ).pack(side="left", padx=(0, 4))
-
-        self.extra_prompt_var = tk.StringVar(value=self.ai_cfg.get("extra_prompt", "Kiểm tra thật kỹ nhé"))
-        tk.Entry(
-            top_bar, textvariable=self.extra_prompt_var, width=20,
-            font=("Segoe UI", 9), bg="#FFFFFF", fg="#0F172A", relief="flat"
-        ).pack(side="left", padx=(0, 8), ipady=2)
-
-        self.fast_mode_var = tk.BooleanVar(value=bool(self.ai_cfg.get("fast_mode", True)))
-        tk.Checkbutton(
-            top_bar,
-            text="⚡ Bóc nhanh (ít token)",
-            variable=self.fast_mode_var,
-            font=("Segoe UI", 9, "bold"),
-            bg="#0F172A", fg="#FACC15",
-            selectcolor="#1E293B",
-            activebackground="#0F172A", activeforeground="#FDE047",
-            cursor="hand2",
-            command=self._save_current_ai_prefs,
-        ).pack(side="left", padx=(0, 10))
-
-        # Nút bên phải trên thanh top bar
-        self.update_btn = tk.Button(
-            top_bar, text=f"🔄 Cập nhật (v{APP_VERSION})", font=("Segoe UI", 9, "bold"),
-            bg="#0369A1", fg="white", activebackground="#075985", activeforeground="white",
-            padx=8, pady=2, relief="flat", cursor="hand2",
-            command=self.open_update_dialog,
-        )
-        self.update_btn.pack(side="right", padx=(4, 0))
-
-        self.help_keys_btn = tk.Button(
-            top_bar, text="⌨ Phím tắt (F1)", font=("Segoe UI", 9, "bold"),
-            bg="#334155", fg="white", activebackground="#475569", activeforeground="white",
-            padx=8, pady=2, relief="flat", cursor="hand2",
-            command=self.show_shortcuts_dialog,
-        )
-        self.help_keys_btn.pack(side="right", padx=(4, 0))
-
-        self.session_btn = tk.Button(
-            top_bar, text="⚙ Phiên AI / Key", font=("Segoe UI", 9, "bold"),
-            bg="#0D9488", fg="white", activebackground="#0F766E", activeforeground="white",
-            padx=8, pady=2, relief="flat", cursor="hand2",
-            command=self.open_ai_config_dialog,
-        )
-        self.session_btn.pack(side="right", padx=(4, 0))
-
-        self.ai_audit_btn = tk.Button(
-            top_bar, text="🤖 AI Soát lỗi bảng", font=("Segoe UI", 9, "bold"),
-            bg="#7C3AED", fg="white", activebackground="#6D28D9", activeforeground="white",
-            padx=8, pady=2, relief="flat", cursor="hand2",
-            command=self.online_key_action,
-        )
-        self.ai_audit_btn.pack(side="right", padx=(4, 0))
-
-        self.ai_status_var = tk.StringVar()
-        self.ai_status_lbl = tk.Label(
-            top_bar, textvariable=self.ai_status_var,
-            font=("Segoe UI", 9, "bold"), bg="#0F172A", fg="#4ADE80"
-        )
-        self.ai_status_lbl.pack(side="right", padx=(0, 8))
-
-        self.api_keys_list = list(self.ai_cfg.get("api_keys") or [])
-        self.api_key_var = tk.StringVar(value=self.api_keys_list[0] if self.api_keys_list else self.ai_cfg.get("api_key", ""))
-        self.ai_model_var = tk.StringVar(value=self.ai_cfg.get("model", "gemini-3.0-flash"))
-        self.thinking_level_var = tk.StringVar(value=self.ai_cfg.get("thinking_level", "high"))
-        self.models_cache = list(self.ai_cfg.get("models_cache") or DEFAULT_GEMINI_MODELS)
-        self._refresh_ai_status_badge()
-
-        # ======================================================================
-        # PHẦN THÂN CHÍNH
-        # ======================================================================
-        body = tk.Frame(root, padx=12, pady=8)
-        body.pack(fill="both", expand=True)
-        body.columnconfigure(0, weight=1)
-        body.rowconfigure(3, weight=5)
-        body.rowconfigure(5, weight=2)
-
-        # --- HÀNG 1: CHỌN FILE CAD, FILE EXCEL & SO SÁNH REV ---
-        row1 = tk.Frame(body)
-        row1.grid(row=0, column=0, sticky="we", pady=(0, 5))
-        row1.columnconfigure(1, weight=3)
-        row1.columnconfigure(4, weight=2)
-
-        tk.Label(row1, text="File CAD:", font=("Segoe UI", 9, "bold")).grid(row=0, column=0, sticky="w", padx=(0, 4))
-        self.dxf_var = tk.StringVar()
-        ttk.Entry(row1, textvariable=self.dxf_var).grid(row=0, column=1, sticky="we", padx=(0, 4))
-
-        cad_btns = tk.Frame(row1)
-        cad_btns.grid(row=0, column=2, sticky="w", padx=(0, 10))
-        tk.Button(
-            cad_btns, text="📂 Chọn CAD", font=("Segoe UI", 9, "bold"),
-            bg="#2563EB", fg="white", padx=8, pady=2, relief="flat", cursor="hand2",
-            command=self.browse_dxf,
-        ).pack(side="left", padx=(0, 3))
-        tk.Button(
-            cad_btns, text="📁 Nhiều file", font=("Segoe UI", 9, "bold"),
-            bg="#0284C7", fg="white", padx=8, pady=2, relief="flat", cursor="hand2",
-            command=self.browse_multi_dxf,
-        ).pack(side="left", padx=(0, 3))
-        tk.Button(
-            cad_btns, text="▶ Đọc CAD", font=("Segoe UI", 9, "bold"),
-            bg="#DC2626", fg="white", padx=10, pady=2, relief="flat", cursor="hand2",
-            command=self.load_cad_check_data,
-        ).pack(side="left")
-
-        tk.Label(row1, text="File Excel:", font=("Segoe UI", 9, "bold")).grid(row=0, column=3, sticky="w", padx=(0, 4))
-        self.out_var = tk.StringVar()
-        ttk.Entry(row1, textvariable=self.out_var).grid(row=0, column=4, sticky="we", padx=(0, 4))
-
-        out_btns = tk.Frame(row1)
-        out_btns.grid(row=0, column=5, sticky="e")
-        ttk.Button(out_btns, text="Nơi lưu...", command=self.browse_out).pack(side="left", padx=(0, 3))
-        ttk.Button(out_btns, text="Mở Excel", command=self.open_output_file).pack(side="left", padx=(0, 4))
-        tk.Button(
-            out_btns, text="⚖ So sánh Rev", font=("Segoe UI", 9, "bold"),
-            bg="#4F46E5", fg="white", padx=8, pady=2, relief="flat", cursor="hand2",
-            command=self.open_rev_compare_dialog,
-        ).pack(side="left")
-
-        # --- HÀNG 2: BỘ LỌC + THAM SỐ CẮT NÂNG CAO (NỐI >11.7m + TÁCH CUỘN Ø6-8) ---
-        row2 = tk.Frame(body)
-        row2.grid(row=1, column=0, sticky="we", pady=(0, 5))
-
-        tk.Label(row2, text="Lọc CK/Nhóm:", font=("Segoe UI", 9, "bold")).pack(side="left")
-        self.chk_comp_var = tk.StringVar(value="")
-        self.chk_comp_entry = ttk.Entry(row2, textvariable=self.chk_comp_var, width=14)
-        self.chk_comp_entry.pack(side="left", padx=(3, 8))
-        self.chk_comp_entry.bind("<KeyRelease>", lambda _e: self.refresh_cad_check_views())
-
-        tk.Label(row2, text="SH:", font=("Segoe UI", 9, "bold")).pack(side="left")
-        self.chk_sh_var = tk.StringVar(value="")
-        s_ent = ttk.Entry(row2, textvariable=self.chk_sh_var, width=6)
-        s_ent.pack(side="left", padx=(3, 8))
-        s_ent.bind("<KeyRelease>", lambda _e: self.refresh_cad_check_views())
-
-        tk.Label(row2, text="Lọc Ø:", font=("Segoe UI", 9, "bold")).pack(side="left")
-        self.chk_dia_var = tk.StringVar(value="Tất cả")
-        self.dia_combo = ttk.Combobox(row2, textvariable=self.chk_dia_var, values=["Tất cả"], width=7, state="readonly")
-        self.dia_combo.pack(side="left", padx=(3, 8))
-        self.dia_combo.bind("<<ComboboxSelected>>", lambda _e: self.refresh_cad_check_views())
-
-        self.only_warn_var = tk.BooleanVar(value=False)
-        self.only_warn_chk = ttk.Checkbutton(
-            row2, text="⚠ Chỉ xem cảnh báo (0)", variable=self.only_warn_var,
-            command=self.refresh_cad_check_views
-        )
-        self.only_warn_chk.pack(side="left", padx=(0, 10))
-
-        # Tham số tổ hợp cắt bên phải hàng 2
-        cut_grp = tk.Frame(row2)
-        cut_grp.pack(side="right")
-
-        tk.Label(cut_grp, text="Phôi:").pack(side="left")
-        self.stock_var = tk.StringVar(value="11700")
-        st_ent = ttk.Entry(cut_grp, textvariable=self.stock_var, width=6)
-        st_ent.pack(side="left", padx=(2, 6))
-        st_ent.bind("<KeyRelease>", lambda _e: self.refresh_cad_check_views())
-
-        tk.Label(cut_grp, text="Dư:").pack(side="left")
-        self.reuse_var = tk.StringVar(value="1000")
-        ttk.Entry(cut_grp, textvariable=self.reuse_var, width=5).pack(side="left", padx=(2, 6))
-
-        tk.Label(cut_grp, text="Nối >phôi:").pack(side="left")
-        self.splice_mode_var = tk.StringVar(value="Nối 40d")
-        ttk.Combobox(
-            cut_grp, textvariable=self.splice_mode_var,
-            values=["Nối 40d", "Nối 30d", "Coupler (0d)", "Bỏ qua"],
-            width=11, state="readonly",
-        ).pack(side="left", padx=(2, 6))
-
-        self.separate_coil_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(cut_grp, text="Tách cuộn ≤Ø8", variable=self.separate_coil_var).pack(side="left", padx=(0, 6))
-
-        self.link_sh_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(cut_grp, text="Gộp SH", variable=self.link_sh_var).pack(side="left")
-
-        # --- HÀNG 2B: THANH CÔNG CỤ CHỈNH SỬA & ZOOM CAD TRỰC TIẾP ---
-        row2b = tk.Frame(body)
-        row2b.grid(row=2, column=0, sticky="we", pady=(0, 5))
-
-        tk.Label(
-            row2b, text="Mẹo: F1 Phím tắt | Bấm tiêu đề cột để sort (▲/▼) | F2 Sửa | Del Xóa | F3 Zoom CAD | Ctrl+E Xuất Excel",
-            font=("Segoe UI", 8), fg="#475569"
-        ).pack(side="left")
-
-        edit_grp = tk.Frame(row2b)
-        edit_grp.pack(side="right")
-
-        btn_specs = [
-            ("↺ Xóa lọc", "#E2E8F0", "#0F172A", self.reset_cad_check_filter),
-            ("🎯 Zoom CAD Live", "#D97706", "white", self.zoom_selected_bar_live),
-            ("➕ Thêm", "#059669", "white", self.add_new_row_dialog),
-            ("📋 Nhân đôi", "#475569", "white", self.duplicate_selected_row),
-            ("🔗 Gộp trùng", "#7C3AED", "white", self.merge_duplicate_rows),
-            ("✏ Sửa dòng", "#2563EB", "white", self.edit_selected_row_dialog),
-            ("✏ Đổi tên CK", "#0284C7", "white", self.rename_selected_component),
-            ("🔢 Đổi SL CK", "#0369A1", "white", self.change_selected_sl_ck),
-            ("🗑 Xóa dòng", "#DC2626", "white", self.delete_selected_row),
-            ("✖ Xóa ALL", "#991B1B", "white", self.clear_all_rows),
-        ]
-        for btxt, bbg, bfg, bcmd in btn_specs:
-            tk.Button(
-                edit_grp, text=btxt, font=("Segoe UI", 9, "bold" if bfg == "white" else "normal"),
-                bg=bbg, fg=bfg, padx=6, pady=2, relief="flat", cursor="hand2",
-                command=bcmd,
-            ).pack(side="left", padx=(0, 3))
-
-        # --- HÀNG 3: 2 TAB CHECK TRƯỚC + KHUNG XEM NHANH HÌNH DẠNG 1:1 ---
-        self.check_nb = ttk.Notebook(body)
-        self.check_nb.grid(row=3, column=0, sticky="nsew", pady=(0, 5))
-
-        tab_det = tk.Frame(self.check_nb)
-        tab_sum = tk.Frame(self.check_nb)
-        tab_det.columnconfigure(0, weight=1)
-        tab_det.rowconfigure(0, weight=1)
-        tab_sum.columnconfigure(0, weight=1)
-        tab_sum.rowconfigure(0, weight=1)
-        self.check_nb.add(tab_det, text="📋 Bảng Chi Tiết Cốt Thép (Double-click sửa)")
-        self.check_nb.add(tab_sum, text="📊 Tổng Hợp Tức Thời (Nhóm / Cấu kiện / Đường kính)")
-
-        det_cols = (
-            "nhom", "caukien", "sh", "hinhdang", "kichthuoc", "dia",
-            "len_mm", "sl_ck", "sl_1ck", "tong_thanh", "tong_dai", "tong_kl",
-            "coord_x", "coord_y", "canhbao", "ghichu"
-        )
-        self.preview_tree = ttk.Treeview(tab_det, columns=det_cols, show="headings", height=11)
-        det_cfg = [
-            ("nhom", "Nhóm", 68, "center"),
-            ("caukien", "Cấu kiện", 160, "w"),
-            ("sh", "SH", 48, "center"),
-            ("hinhdang", "Hình dáng", 78, "center"),
-            ("kichthuoc", "Kích thước đoạn", 120, "w"),
-            ("dia", "Ø", 40, "center"),
-            ("len_mm", "L (mm)", 65, "e"),
-            ("sl_ck", "SL CK", 48, "center"),
-            ("sl_1ck", "SL 1 CK", 52, "center"),
-            ("tong_thanh", "Tổng thanh", 70, "e"),
-            ("tong_dai", "Tổng dài (m)", 78, "e"),
-            ("tong_kl", "Tổng KL (kg)", 82, "e"),
-            ("coord_x", "X", 70, "e"),
-            ("coord_y", "Y", 70, "e"),
-            ("canhbao", "⚠ Cảnh báo", 118, "w"),
-            ("ghichu", "Vị trí / Ghi chú", 160, "w"),
-        ]
-        self._det_col_headers = {cid: htxt for cid, htxt, _, _ in det_cfg}
-        self._det_numeric_cols = {"dia", "len_mm", "sl_ck", "sl_1ck", "tong_thanh", "tong_dai", "tong_kl", "coord_x", "coord_y"}
-        self._det_sort_state = {"col": None, "rev": False}
-        for cid, htxt, wpx, anc in det_cfg:
-            self.preview_tree.heading(cid, text=htxt, command=lambda c=cid: self._on_click_sort_detail(c))
-            self.preview_tree.column(cid, width=wpx, anchor=anc)
-
-        # Tags tô màu cảnh báo trực quan
-        self.preview_tree.tag_configure("err", background="#FEE2E2", foreground="#991B1B")
-        self.preview_tree.tag_configure("warn", background="#FEF3C7", foreground="#92400E")
-        self.preview_tree.tag_configure("even", background="#F8FAFC", foreground="#0F172A")
-        self.preview_tree.tag_configure("odd", background="#FFFFFF", foreground="#0F172A")
-
-        det_sy = ttk.Scrollbar(tab_det, orient="vertical", command=self.preview_tree.yview)
-        det_sx = ttk.Scrollbar(tab_det, orient="horizontal", command=self.preview_tree.xview)
-        self.preview_tree.configure(yscrollcommand=det_sy.set, xscrollcommand=det_sx.set)
-        self.preview_tree.grid(row=0, column=0, sticky="nsew")
-        det_sy.grid(row=0, column=1, sticky="ns")
-        det_sx.grid(row=1, column=0, sticky="we")
-
-        self.preview_tree.bind("<<TreeviewSelect>>", self._on_tree_select)
-        self.preview_tree.bind("<Double-1>", lambda _e: self.edit_selected_row_dialog())
-        self.preview_tree.bind("<Button-3>", self._on_tree_right_click)
-
-        # Menu chuột phải trên bảng chi tiết
-        self.row_menu = tk.Menu(self.root, tearoff=0)
-        self.row_menu.add_command(label="🎯 Zoom thẳng AutoCAD   (F3 / Ctrl+M)", command=self.zoom_selected_bar_live)
-        self.row_menu.add_command(label="✏ Sửa dòng này...       (F2 / Enter)", command=self.edit_selected_row_dialog)
-        self.row_menu.add_command(label="📋 Nhân đôi dòng        (Ctrl+D)", command=self.duplicate_selected_row)
-        self.row_menu.add_separator()
-        self.row_menu.add_command(label="🗑 Xóa dòng             (Delete)", command=self.delete_selected_row)
-
-        # Khung xem nhanh hình dạng 1:1 ngay bên dưới bảng chi tiết trong Tab 1
-        shape_bar = tk.Frame(tab_det, bg="#F8FAFC", bd=1, relief="solid", padx=8, pady=4)
-        shape_bar.grid(row=2, column=0, columnspan=2, sticky="we", pady=(4, 0))
-        shape_bar.columnconfigure(1, weight=1)
-
-        self.shape_canvas = tk.Canvas(shape_bar, width=360, height=76, bg="#FFFFFF", highlightthickness=1, highlightbackground="#CBD5E1")
-        self.shape_canvas.grid(row=0, column=0, sticky="w", padx=(0, 12))
-
-        self.shape_info_var = tk.StringVar(
-            value="Chọn 1 dòng thanh thép trên bảng để xem hình uốn 1:1, kích thước từng đoạn và cảnh báo kiểm soát lỗi."
-        )
-        tk.Label(
-            shape_bar, textvariable=self.shape_info_var,
-            font=("Segoe UI", 9), bg="#F8FAFC", fg="#0F172A", justify="left", anchor="w", wraplength=740
-        ).grid(row=0, column=1, sticky="we")
-
-        # Tab 2: Tổng hợp tức thời
-        sum_cols = ("nhom", "caukien", "dia", "so_muc", "tong_thanh", "tong_dai", "tong_kl")
-        self.sum_tree = ttk.Treeview(tab_sum, columns=sum_cols, show="headings", height=12)
-        sum_cfg = [
-            ("nhom", "Nhóm / Tên dầm", 110, "center"),
-            ("caukien", "Cấu kiện", 280, "w"),
-            ("dia", "Đường kính Ø (mm)", 120, "center"),
-            ("so_muc", "Số đầu mục", 90, "center"),
-            ("tong_thanh", "Tổng thanh", 105, "e"),
-            ("tong_dai", "Tổng chiều dài (m)", 130, "e"),
-            ("tong_kl", "Tổng trọng lượng (kg)", 140, "e"),
-        ]
-        self._sum_col_headers = {cid: htxt for cid, htxt, _, _ in sum_cfg}
-        self._sum_numeric_cols = {"dia", "so_muc", "tong_thanh", "tong_dai", "tong_kl"}
-        self._sum_sort_state = {"col": None, "rev": False}
-        for cid, htxt, wpx, anc in sum_cfg:
-            self.sum_tree.heading(cid, text=htxt, command=lambda c=cid: self._on_click_sort_summary(c))
-            self.sum_tree.column(cid, width=wpx, anchor=anc)
-        sum_sy = ttk.Scrollbar(tab_sum, orient="vertical", command=self.sum_tree.yview)
-        self.sum_tree.configure(yscrollcommand=sum_sy.set)
-        self.sum_tree.grid(row=0, column=0, sticky="nsew")
-        sum_sy.grid(row=0, column=1, sticky="ns")
-
-        # --- HÀNG 4: THANH TỔNG HỢP & CÁC NÚT NHẬP / XUẤT ---
-        action_bar = tk.Frame(body, bg="#F1F5F9", bd=1, relief="solid", padx=8, pady=6)
-        action_bar.grid(row=4, column=0, sticky="we", pady=(0, 5))
-
-        self.chk_summary_var = tk.StringVar(
-            value="Hiển thị: 0/0 dòng | Tổng thanh: 0 | Tổng dài: 0.00 m | Tổng KL (PI*7850): 0.00 kg (0.000 tấn)"
-        )
-        tk.Label(
-            action_bar,
-            textvariable=self.chk_summary_var,
-            font=("Segoe UI", 9, "bold"),
-            bg="#F1F5F9",
-            fg="#0F172A",
-        ).pack(side="left")
-
-        btn_right = tk.Frame(action_bar, bg="#F1F5F9")
-        btn_right.pack(side="right")
-
-        tk.Button(
-            btn_right, text="📂 Mở JSON", font=("Segoe UI", 9, "bold"),
-            bg="#64748B", fg="white", padx=8, pady=4, relief="flat", cursor="hand2",
-            command=self.load_json_data,
-        ).pack(side="left", padx=(0, 4))
-
-        tk.Button(
-            btn_right, text="💾 Lưu JSON", font=("Segoe UI", 9, "bold"),
-            bg="#475569", fg="white", padx=8, pady=4, relief="flat", cursor="hand2",
-            command=self.save_json_data,
-        ).pack(side="left", padx=(0, 4))
-
-        tk.Button(
-            btn_right, text="📥 Nhập Excel", font=("Segoe UI", 9, "bold"),
-            bg="#4F46E5", fg="white", padx=10, pady=4, relief="flat", cursor="hand2",
-            command=self.import_excel_action,
-        ).pack(side="left", padx=(0, 4))
-
-        self.export_filtered_btn = tk.Button(
-            btn_right, text="📤 Xuất phần đang lọc", font=("Segoe UI", 9, "bold"),
-            bg="#0F766E", fg="white", padx=10, pady=4, relief="flat", cursor="hand2",
-            command=lambda: self.start_export(filtered_only=True),
-        )
-        self.export_filtered_btn.pack(side="left", padx=(0, 4))
-
-        self.run_btn = tk.Button(
-            btn_right, text="▶ XUẤT EXCEL (Toàn bộ)", font=("Segoe UI", 9, "bold"),
-            bg="#15803D", fg="white", padx=12, pady=4, relief="flat", cursor="hand2",
-            command=lambda: self.start_export(filtered_only=False),
-        )
-        self.run_btn.pack(side="left")
-
-        # --- HÀNG 5: NHẬT KÝ XỬ LÝ (CÓ NÚT THU GỌN / MỞ RỘNG) ---
-        log_frame = tk.Frame(body)
-        log_frame.grid(row=5, column=0, sticky="nsew")
-        log_frame.columnconfigure(0, weight=1)
-        log_frame.rowconfigure(1, weight=1)
-        log_hdr = tk.Frame(log_frame)
-        log_hdr.grid(row=0, column=0, columnspan=2, sticky="we")
-        tk.Label(log_hdr, text="Nhật ký xử lý & Kết quả AI:", font=("Segoe UI", 9, "bold")).pack(side="left")
-        self._log_collapsed = False
-        self.log_box = tk.Text(log_frame, height=5, font=("Consolas", 9), bg="#F8FAFC", fg="#0F172A", state="disabled")
-        self.log_box.grid(row=1, column=0, sticky="nsew", pady=(2, 0))
-        log_sy = ttk.Scrollbar(log_frame, orient="vertical", command=self.log_box.yview)
-        self.log_box.configure(yscrollcommand=log_sy.set)
-        log_sy.grid(row=1, column=1, sticky="ns", pady=(2, 0))
-
-        def _toggle_log():
-            if self._log_collapsed:
-                self.log_box.configure(height=5)
-                self.log_box.grid()
-                log_sy.grid()
-                body.rowconfigure(5, weight=2)
-                log_toggle_btn.configure(text="▼ Thu gọn nhật ký")
-                self._log_collapsed = False
-            else:
-                self.log_box.grid_remove()
-                log_sy.grid_remove()
-                body.rowconfigure(5, weight=0)
-                log_toggle_btn.configure(text="▲ Mở nhật ký")
-                self._log_collapsed = True
-
-        log_toggle_btn = tk.Button(
-            log_hdr, text="▼ Thu gọn nhật ký", font=("Segoe UI", 8, "bold"),
-            bg="#E2E8F0", fg="#0F172A", padx=8, pady=1, relief="flat", cursor="hand2",
-            command=_toggle_log,
-        )
-        log_toggle_btn.pack(side="right")
-
-        self._all_cad_components = []
-        self._filtered_cad_components = []
-        self._row_index_map = {}
-        self._warnings_map = {}
-        self.update_cfg = load_update_config()
-        self._pending_update_info = None
-        self._bind_shortcuts()
-        self.root.after(2500, self._startup_auto_check_update)
-
-    def _is_typing_focus(self, event=None) -> bool:
-        w = event.widget if (event is not None and hasattr(event, "widget")) else self.root.focus_get()
-        if w is None:
-            return False
-        try:
-            cls = str(w.winfo_class())
-        except Exception:
-            return False
-        return cls in ("Entry", "TEntry", "Text", "Combobox", "TCombobox", "Spinbox", "TSpinbox")
-
-    def _on_ctrl_shortcut(self, event):
-        try:
-            w = event.widget
-            if w is not None and w.winfo_toplevel() != self.root:
-                return None
-        except Exception:
-            pass
-        ks = (getattr(event, "keysym", "") or "").lower()
-        shift_held = bool(getattr(event, "state", 0) & 0x0001)
-
-        # Giữ nguyên Ctrl+C / Ctrl+V / Ctrl+X / Ctrl+A khi đang gõ trong ô nhập
-        if not shift_held and ks in ("c", "v", "x", "a", "z"):
-            return None
-
-        if ks == "o" and not shift_held:
-            self.browse_dxf(); return "break"
-        if ks == "o" and shift_held:
-            self.browse_multi_dxf(); return "break"
-        if ks == "r" and not shift_held:
-            self.load_cad_check_data(); return "break"
-        if ks == "s" and not shift_held:
-            self.save_json_data(); return "break"
-        if ks == "l" and not shift_held:
-            self.load_json_data(); return "break"
-        if ks == "i" and not shift_held:
-            self.import_excel_action(); return "break"
-        if ks == "e" and not shift_held:
-            self.start_export(filtered_only=False); return "break"
-        if ks == "e" and shift_held:
-            self.start_export(filtered_only=True); return "break"
-        if ks == "c" and shift_held:
-            self.open_rev_compare_dialog(); return "break"
-        if ks == "f" and not shift_held:
-            self.chk_comp_entry.focus_set()
-            self.chk_comp_entry.selection_range(0, "end")
-            return "break"
-        if ks == "n" and not shift_held:
-            self.add_new_row_dialog(); return "break"
-        if ks == "n" and shift_held:
-            self.rename_selected_component(); return "break"
-        if ks == "q" and shift_held:
-            self.change_selected_sl_ck(); return "break"
-        if ks == "d" and not shift_held:
-            self.duplicate_selected_row(); return "break"
-        if ks == "g" and not shift_held:
-            self.merge_duplicate_rows(); return "break"
-        if ks == "m" and not shift_held:
-            self.zoom_selected_bar_live(); return "break"
-        if ks == "w" and not shift_held:
-            self.only_warn_var.set(not bool(self.only_warn_var.get()))
-            self.refresh_cad_check_views()
-            return "break"
-        if ks == "1":
-            self.check_nb.select(0); return "break"
-        if ks == "2":
-            self.check_nb.select(1); return "break"
-        if ks == "u" and not shift_held:
-            self.open_update_dialog(); return "break"
-        return None
-
-    def _bind_shortcuts(self):
-        self.root.bind("<Control-KeyPress>", self._on_ctrl_shortcut)
-        self.root.bind("<F1>", lambda _e: (self.show_shortcuts_dialog(), "break")[1])
-        self.root.bind("<F2>", lambda _e: (self.edit_selected_row_dialog(), "break")[1] if not self._is_typing_focus(_e) else None)
-        self.root.bind("<F3>", lambda _e: (self.zoom_selected_bar_live(), "break")[1])
-        self.root.bind("<F5>", lambda _e: (self.load_cad_check_data(), "break")[1])
-        self.root.bind("<F9>", lambda _e: (self.online_key_action(), "break")[1])
-        self.root.bind("<Escape>", lambda _e: (self.reset_cad_check_filter(), "break")[1])
-
-        # Phím thao tác trực tiếp khi đang đứng trên bảng Chi Tiết (không cản trở việc gõ trong ô Entry)
-        self.preview_tree.bind("<Delete>", lambda _e: (self.delete_selected_row(), "break")[1])
-        self.preview_tree.bind("<Return>", lambda _e: (self.edit_selected_row_dialog(), "break")[1])
-        self.preview_tree.bind("<Insert>", lambda _e: (self.add_new_row_dialog(), "break")[1])
-
-    def show_shortcuts_dialog(self):
-        win = tk.Toplevel(self.root)
-        win.title("Danh sách phím tắt nhanh — App Thống Kê Cốt Thép CAD PRO")
-        win.geometry("560x500")
-        win.resizable(False, False)
-        win.transient(self.root)
-        win.grab_set()
-        win.bind("<Escape>", lambda _e: win.destroy())
-
-        frm = tk.Frame(win, padx=14, pady=12)
-        frm.pack(fill="both", expand=True)
-
-        tk.Label(
-            frm, text="⌨ BẢNG PHÍM TẮT THAO TÁC NHANH (QS PRO)",
-            font=("Segoe UI", 11, "bold"), fg="#1B365D"
-        ).pack(anchor="w", pady=(0, 8))
+# ==============================================================================
+# 6. GIAO DIỆN DESKTOP PYSIDE6 (SAAS PRO — ĐẦY ĐỦ CHỨC NĂNG & PHÍM TẮT)
+# ==============================================================================
+from PySide6.QtCore import Qt, QSize, Signal, QObject, QTimer
+from PySide6.QtGui import (
+    QColor, QFont, QIcon, QPixmap, QBrush, QPalette, QKeySequence, QShortcut, QAction
+)
+from PySide6.QtWidgets import (
+    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
+    QLabel, QPushButton, QLineEdit, QComboBox, QCheckBox, QRadioButton, QButtonGroup,
+    QFrame, QSplitter, QFileDialog, QMessageBox, QTextEdit, QDialog, QHeaderView,
+    QTabWidget, QTableWidget, QTableWidgetItem, QAbstractItemView, QInputDialog, QMenu
+)
+
+
+PYSIDE_QSS = """
+QMainWindow, QWidget#MainBg, QDialog {
+    background-color: #F8FAFC;
+    font-family: "Segoe UI";
+    color: #0F172A;
+}
+QLabel, QCheckBox, QRadioButton {
+    color: #0F172A;
+    font-size: 12px;
+}
+QFrame#TopBar {
+    background-color: #0F172A;
+    border-bottom: 1px solid #1E293B;
+}
+QFrame#TopBar QLabel, QFrame#TopBar QRadioButton, QFrame#TopBar QCheckBox {
+    color: #E2E8F0;
+}
+QFrame#Card {
+    background-color: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 10px;
+}
+QFrame#StatusBar {
+    background-color: #FFFFFF;
+    border-top: 1px solid #E2E8F0;
+}
+QPushButton {
+    background-color: #F1F5F9;
+    color: #0F172A;
+    border: 1px solid #CBD5E1;
+    border-radius: 7px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 600;
+}
+QPushButton:hover { background-color: #E2E8F0; }
+QPushButton:disabled { background-color: #F1F5F9; color: #94A3B8; }
+QPushButton#PrimaryBtn { background-color: #4F46E5; color: #FFFFFF; border: none; }
+QPushButton#PrimaryBtn:hover { background-color: #4338CA; }
+QPushButton#ExcelBtn { background-color: #16A34A; color: #FFFFFF; border: none; }
+QPushButton#ExcelBtn:hover { background-color: #15803D; }
+QPushButton#TealBtn { background-color: #0F766E; color: #FFFFFF; border: none; }
+QPushButton#TealBtn:hover { background-color: #0D9488; }
+QPushButton#DangerBtn { background-color: #DC2626; color: #FFFFFF; border: none; }
+QPushButton#DangerBtn:hover { background-color: #B91C1C; }
+QPushButton#DarkDangerBtn { background-color: #991B1B; color: #FFFFFF; border: none; }
+QPushButton#DarkDangerBtn:hover { background-color: #7F1D1D; }
+QPushButton#PurpleBtn { background-color: #7C3AED; color: #FFFFFF; border: none; }
+QPushButton#PurpleBtn:hover { background-color: #6D28D9; }
+QPushButton#AmberBtn { background-color: #D97706; color: #FFFFFF; border: none; }
+QPushButton#AmberBtn:hover { background-color: #B45309; }
+QPushButton#BlueBtn { background-color: #2563EB; color: #FFFFFF; border: none; }
+QPushButton#BlueBtn:hover { background-color: #1D4ED8; }
+QPushButton#TopDarkBtn { background-color: #334155; color: #FFFFFF; border: none; }
+QPushButton#TopDarkBtn:hover { background-color: #475569; }
+QPushButton#UpdateGreenBtn { background-color: #16A34A; color: #FFFFFF; border: none; }
+QPushButton#UpdateGreenBtn:hover { background-color: #15803D; }
+QLineEdit, QComboBox, QTextEdit {
+    background-color: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 12px;
+    color: #0F172A;
+}
+QLineEdit:focus, QComboBox:focus, QTextEdit:focus {
+    border: 1px solid #4F46E5;
+}
+QComboBox QAbstractItemView {
+    background-color: #FFFFFF;
+    color: #0F172A;
+    selection-background-color: #DBEAFE;
+    selection-color: #1E3A8A;
+}
+QTableWidget {
+    background-color: #FFFFFF;
+    color: #0F172A;
+    border: 1px solid #E2E8F0;
+    border-radius: 8px;
+    gridline-color: #E2E8F0;
+    font-size: 12px;
+    outline: 0;
+}
+QTableWidget::item:selected {
+    background-color: #DBEAFE;
+    color: #1E3A8A;
+}
+QHeaderView::section {
+    background-color: #1B365D;
+    color: #FFFFFF;
+    border: none;
+    border-right: 1px solid #2B4C7E;
+    padding: 6px 6px;
+    font-weight: 700;
+    font-size: 11px;
+}
+QTabWidget::pane {
+    border: 1px solid #E2E8F0;
+    border-radius: 8px;
+    background-color: #FFFFFF;
+}
+QTabBar::tab {
+    background-color: #F1F5F9;
+    color: #475569;
+    padding: 7px 14px;
+    border-top-left-radius: 8px;
+    border-top-right-radius: 8px;
+    margin-right: 4px;
+    font-weight: 600;
+}
+QTabBar::tab:selected {
+    background-color: #FFFFFF;
+    color: #4F46E5;
+    border: 1px solid #E2E8F0;
+    border-bottom: none;
+}
+"""
+
+
+def apply_forced_light_palette(app: QApplication):
+    app.setStyle("Fusion")
+    pal = QPalette()
+    pal.setColor(QPalette.Window, QColor("#F8FAFC"))
+    pal.setColor(QPalette.WindowText, QColor("#0F172A"))
+    pal.setColor(QPalette.Base, QColor("#FFFFFF"))
+    pal.setColor(QPalette.AlternateBase, QColor("#F8FAFC"))
+    pal.setColor(QPalette.Text, QColor("#0F172A"))
+    pal.setColor(QPalette.Button, QColor("#F1F5F9"))
+    pal.setColor(QPalette.ButtonText, QColor("#0F172A"))
+    pal.setColor(QPalette.Highlight, QColor("#DBEAFE"))
+    pal.setColor(QPalette.HighlightedText, QColor("#1E3A8A"))
+    app.setPalette(pal)
+
+
+class AppSignals(QObject):
+    log = Signal(str)
+    cad_loaded = Signal(list)
+    cad_error = Signal(str)
+    export_done = Signal(str)
+    export_error = Signal(str)
+    ai_report = Signal(str, str, list, dict)
+    ai_error = Signal(str)
+    ai_finished = Signal()
+    update_found = Signal(dict)
+    update_applied = Signal(str, str, str, str)
+    update_error = Signal(str)
+
+
+class AboutDialog(QDialog):
+    def __init__(self, parent=None, on_update_cb=None):
+        super().__init__(parent)
+        self.setWindowTitle("Giới thiệu")
+        self.setFixedSize(430, 400)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 18, 22, 18)
+        lay.setSpacing(10)
+
+        top = QHBoxLayout()
+        badge = QLabel("i")
+        badge.setFixedSize(40, 40)
+        badge.setAlignment(Qt.AlignCenter)
+        badge.setStyleSheet("background-color: #EEF2FF; color: #4F46E5; border-radius: 20px; font-size: 17px; font-weight: 700;")
+        top.addWidget(badge)
+        tbox = QVBoxLayout()
+        t1 = QLabel("App Thống Kê Cốt Thép CAD PRO")
+        t1.setStyleSheet("font-size: 15px; font-weight: 700; color: #0F172A;")
+        t2 = QLabel(f"Phiên bản {APP_VERSION} (PySide6)")
+        t2.setStyleSheet("font-size: 12px; color: #64748B;")
+        tbox.addWidget(t1)
+        tbox.addWidget(t2)
+        top.addLayout(tbox)
+        top.addStretch()
+        lay.addLayout(top)
+
+        c1 = QFrame()
+        c1.setObjectName("Card")
+        c1_lay = QVBoxLayout(c1)
+        for k, v, col in [
+            ("Phiên bản", f"v{APP_VERSION}", "#0F172A"),
+            ("Thư viện hình KATA", "83 hình dạng chuẩn 1:1", "#0F172A"),
+            ("Kho GitHub", "duongtrai1993-lgtm/TKT-CAD", "#4F46E5"),
+        ]:
+            row = QHBoxLayout()
+            lk = QLabel(k); lk.setStyleSheet("color: #64748B;")
+            lv = QLabel(v); lv.setStyleSheet(f"color: {col}; font-weight: 700;")
+            row.addWidget(lk); row.addStretch(); row.addWidget(lv)
+            c1_lay.addLayout(row)
+        lay.addWidget(c1)
+
+        c2 = QFrame()
+        c2.setObjectName("Card")
+        c2_lay = QHBoxLayout(c2)
+        c2_lay.addWidget(QLabel("Link GitHub"))
+        c2_lay.addStretch()
+        btn_cp = QPushButton("Sao chép")
+        btn_cp.setStyleSheet("background-color: #EEF2FF; color: #4F46E5; border: none;")
+        btn_cp.clicked.connect(lambda: QApplication.clipboard().setText("https://github.com/duongtrai1993-lgtm/TKT-CAD"))
+        c2_lay.addWidget(btn_cp)
+        lay.addWidget(c2)
+
+        lay.addStretch()
+        bot = QHBoxLayout()
+        btn_close = QPushButton("Đóng")
+        btn_close.clicked.connect(self.accept)
+        btn_upd = QPushButton("Cập nhật / Phiên bản")
+        btn_upd.setObjectName("PrimaryBtn")
+        btn_upd.clicked.connect(lambda: (self.accept(), on_update_cb() if on_update_cb else None))
+        bot.addWidget(btn_close)
+        bot.addStretch()
+        bot.addWidget(btn_upd)
+        lay.addLayout(bot)
+
+
+class ShortcutsDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Danh sách phím tắt nhanh — App Thống Kê Cốt Thép CAD PRO")
+        self.resize(580, 520)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 12, 14, 12)
+
+        lbl = QLabel("⌨ BẢNG PHÍM TẮT THAO TÁC NHANH (QS PRO)")
+        lbl.setStyleSheet("font-size: 13px; font-weight: 700; color: #1B365D;")
+        lay.addWidget(lbl)
+
+        tbl = QTableWidget(0, 2)
+        tbl.setHorizontalHeaderLabels(["Phím tắt", "Chức năng"])
+        tbl.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        tbl.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        tbl.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        tbl.verticalHeader().setVisible(False)
 
         shortcuts_data = [
             ("Ctrl + O", "Chọn 1 file CAD (.dwg / .dxf)"),
@@ -4683,1006 +4357,32 @@ class RebarApp:
             ("Ctrl + U", "Kiểm tra & tự động cập nhật bản mới từ GitHub"),
             ("F1", "Mở bảng hướng dẫn phím tắt này"),
         ]
-
-        tv = ttk.Treeview(frm, columns=("key", "desc"), show="headings", height=16)
-        tv.heading("key", text="Phím tắt")
-        tv.heading("desc", text="Chức năng")
-        tv.column("key", width=185, anchor="w")
-        tv.column("desc", width=335, anchor="w")
-        sy = ttk.Scrollbar(frm, orient="vertical", command=tv.yview)
-        tv.configure(yscrollcommand=sy.set)
-        tv.pack(side="left", fill="both", expand=True)
-        sy.pack(side="left", fill="y")
-
-        for k_str, d_str in shortcuts_data:
-            tv.insert("", "end", values=(k_str, d_str))
-
-        tk.Button(
-            win, text="Đóng (Esc)", font=("Segoe UI", 9, "bold"),
-            bg="#1B365D", fg="white", padx=16, pady=5, relief="flat", cursor="hand2",
-            command=win.destroy,
-        ).pack(pady=(0, 10))
-
-    def _restart_app_after_update(self, mode: str, target_path: str, helper_bat: str = ""):
-        try:
-            if mode == "exe" and helper_bat and os.path.exists(helper_bat):
-                subprocess.Popen(["cmd", "/c", helper_bat], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            else:
-                subprocess.Popen([sys.executable, target_path])
-        except Exception as exc:
-            messagebox.showerror("Không tự khởi động lại được", f"Đã cập nhật xong nhưng không tự mở lại được App:\n{exc}\nHãy mở lại App thủ công.")
-            return
-        self.root.after(150, self.root.destroy)
-
-    def _startup_auto_check_update(self):
-        cfg = load_update_config()
-        self.update_cfg = cfg
-        if not cfg.get("auto_check_update") or not cfg.get("github_repo"):
-            return
-
-        def _bg():
-            try:
-                info = check_github_update(cfg, timeout=12)
-                if info.get("has_update"):
-                    self._pending_update_info = info
-                    r_ver = info.get("remote_version", "")
-                    note = info.get("changelog", "")
-                    def _notify():
-                        if not self.root.winfo_exists():
-                            return
-                        self.update_btn.configure(text=f"🔄 Có bản v{r_ver}!", bg="#16A34A", activebackground="#15803D")
-                        self.log(f"[Auto-Update] Phát hiện bản mới v{r_ver} trên GitHub (hiện tại v{APP_VERSION}). Bấm nút '🔄 Có bản v{r_ver}!' hoặc Ctrl+U để cập nhật.")
-                        msg = (
-                            f"Đã có phiên bản mới v{r_ver} trên GitHub (hiện tại: v{APP_VERSION}).\n\n"
-                            + (f"Nội dung cập nhật:\n{note}\n\n" if note else "")
-                            + "Bạn có muốn tự động cập nhật và khởi động lại App ngay bây giờ không?\n"
-                            "(Toàn bộ API Key và cấu hình được giữ nguyên 100%)"
-                        )
-                        if messagebox.askyesno("Có bản cập nhật mới!", msg, parent=self.root):
-                            self._run_apply_update(info, cfg)
-                    self.root.after(0, _notify)
-            except Exception:
-                # Lỗi mạng lúc khởi động bỏ qua im lặng để không làm phiền chế độ Offline
-                pass
-
-        threading.Thread(target=_bg, daemon=True).start()
-
-    def _run_apply_update(self, update_info: dict, cfg: dict, parent_win=None, status_cb=None):
-        def _w():
-            try:
-                if status_cb:
-                    status_cb("Đang tải mã nguồn mới & kiểm tra cú pháp Python...", "#0284C7")
-                mode, target_p, helper_bat = apply_github_update(update_info, cfg, log_fn=self.log)
-                def _done():
-                    if parent_win and parent_win.winfo_exists():
-                        parent_win.destroy()
-                    messagebox.showinfo(
-                        "Cập nhật thành công!",
-                        f"Đã nâng cấp lên phiên bản v{update_info.get('remote_version', '')}!\n"
-                        "App sẽ tự động khởi động lại ngay bây giờ.",
-                        parent=self.root,
-                    )
-                    self._restart_app_after_update(mode, target_p, helper_bat)
-                self.root.after(0, _done)
-            except Exception as exc:
-                self.log(f"[LỖI AUTO-UPDATE] {exc}")
-                if status_cb:
-                    status_cb(f"Lỗi cập nhật: {exc}", "#DC2626")
-                self.root.after(0, lambda e=exc: messagebox.showerror("Lỗi cập nhật", str(e), parent=(parent_win if parent_win and parent_win.winfo_exists() else self.root)))
-
-        threading.Thread(target=_w, daemon=True).start()
-
-    def open_update_dialog(self):
-        cfg = load_update_config()
-        self.update_cfg = cfg
-
-        win = tk.Toplevel(self.root)
-        win.title(f"Tự động cập nhật từ GitHub — Phiên bản hiện tại v{APP_VERSION}")
-        win.geometry("650x410")
-        win.resizable(False, False)
-        win.transient(self.root)
-        win.grab_set()
-        win.bind("<Escape>", lambda _e: win.destroy())
-
-        frm = tk.Frame(win, padx=16, pady=12)
-        frm.pack(fill="both", expand=True)
-        frm.columnconfigure(1, weight=1)
-
-        run_mode_txt = "Đang chạy bản .EXE đóng gói" if getattr(sys, "frozen", False) else "Đang chạy bản Python (.py) — hỗ trợ cập nhật tức thì ~300 KB"
-        tk.Label(
-            frm,
-            text=(
-                f"Phiên bản hiện tại: v{APP_VERSION}  |  {run_mode_txt}\n"
-                "Nhập kho GitHub của bạn (chỉ cần đẩy file app_thong_ke_thep.py mới lên GitHub là mọi máy tự cập nhật).\n"
-                "Toàn bộ cấu hình AI Key (ai_config.json) và file làm việc được giữ nguyên 100%."
-            ),
-            font=("Segoe UI", 9), fg="#334155", justify="left",
-        ).grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 10))
-
-        tk.Label(frm, text="Kho GitHub (user/repo):", font=("Segoe UI", 9, "bold")).grid(row=1, column=0, sticky="w", pady=4)
-        v_repo = tk.StringVar(value=cfg.get("github_repo", ""))
-        ttk.Entry(frm, textvariable=v_repo).grid(row=1, column=1, columnspan=3, sticky="we", padx=(8, 0), pady=4)
-
-        tk.Label(frm, text="Nhánh (Branch):", font=("Segoe UI", 9)).grid(row=2, column=0, sticky="w", pady=4)
-        v_branch = tk.StringVar(value=cfg.get("github_branch", "main"))
-        ttk.Entry(frm, textvariable=v_branch, width=14).grid(row=2, column=1, sticky="w", padx=(8, 12), pady=4)
-
-        tk.Label(frm, text="Đường dẫn file:", font=("Segoe UI", 9)).grid(row=2, column=2, sticky="e", pady=4)
-        v_file = tk.StringVar(value=cfg.get("github_file", "app_thong_ke_thep.py"))
-        ttk.Entry(frm, textvariable=v_file, width=26).grid(row=2, column=3, sticky="we", padx=(6, 0), pady=4)
-
-        tk.Label(frm, text="GitHub Token (Private):", font=("Segoe UI", 9)).grid(row=3, column=0, sticky="w", pady=4)
-        v_token = tk.StringVar(value=cfg.get("github_token", ""))
-        tok_ent = ttk.Entry(frm, textvariable=v_token, show="*")
-        tok_ent.grid(row=3, column=1, columnspan=2, sticky="we", padx=(8, 8), pady=4)
-        v_show_tok = tk.BooleanVar(value=False)
-        ttk.Checkbutton(
-            frm, text="Hiện (để trống nếu Public)",
-            variable=v_show_tok,
-            command=lambda: tok_ent.configure(show="" if v_show_tok.get() else "*"),
-        ).grid(row=3, column=3, sticky="w", pady=4)
-
-        v_auto = tk.BooleanVar(value=bool(cfg.get("auto_check_update", True)))
-        ttk.Checkbutton(
-            frm, text="☑ Tự động kiểm tra bản cập nhật mới mỗi khi mở App",
-            variable=v_auto,
-        ).grid(row=4, column=0, columnspan=4, sticky="w", pady=(6, 10))
-
-        # Khu vực hiển thị trạng thái / changelog
-        info_box = tk.Text(frm, height=5, font=("Segoe UI", 9), bg="#F8FAFC", fg="#0F172A", relief="solid", bd=1, wrap="word")
-        info_box.grid(row=5, column=0, columnspan=4, sticky="we", pady=(0, 10))
-
-        def _set_info(txt: str, color: str = "#0F172A"):
-            def _u():
-                if win.winfo_exists():
-                    info_box.configure(state="normal", fg=color)
-                    info_box.delete("1.0", "end")
-                    info_box.insert("1.0", txt)
-                    info_box.configure(state="disabled")
-            win.after(0, _u)
-
-        state_holder = {"info": self._pending_update_info}
-        if state_holder["info"] and state_holder["info"].get("has_update"):
-            pi = state_holder["info"]
-            _set_info(
-                f"✨ ĐÃ CÓ BẢN MỚI v{pi['remote_version']} (hiện tại v{APP_VERSION})!\n"
-                f"Nguồn: {pi.get('source', '')}\n"
-                f"Ghi chú: {pi.get('changelog', '')}\n"
-                "Bấm '⬇ Cập nhật & Khởi động lại' để nâng cấp ngay.",
-                "#15803D",
-            )
-        else:
-            _set_info(
-                "Hướng dẫn nhanh:\n"
-                "1) Tạo 1 kho GitHub (Public hoặc Private), ví dụ: ten_cua_ban/thong-ke-thep\n"
-                "2) Dán tên kho (hoặc dán nguyên link GitHub) vào ô trên rồi bấm '💾 Lưu cấu hình'.\n"
-                "3) Mỗi lần có bản mới, chỉ cần tải file app_thong_ke_thep.py lên GitHub — mọi máy tự động nhận bản mới!",
-                "#334155",
-            )
-
-        btn_row = tk.Frame(frm)
-        btn_row.grid(row=6, column=0, columnspan=4, sticky="we")
-
-        def _cur_cfg():
-            return {
-                "github_repo": normalize_github_repo(v_repo.get()),
-                "github_branch": v_branch.get().strip() or "main",
-                "github_file": v_file.get().strip().lstrip("/") or "app_thong_ke_thep.py",
-                "github_token": v_token.get().strip(),
-                "auto_check_update": bool(v_auto.get()),
-            }
-
-        def _on_save_cfg():
-            c_new = _cur_cfg()
-            v_repo.set(c_new["github_repo"])
-            save_update_config(c_new)
-            self.update_cfg = c_new
-            _set_info(f"Đã lưu cấu hình Auto-Update vào update_config.json!\nRepo: {c_new['github_repo'] or '(chưa nhập)'} | Nhánh: {c_new['github_branch']}", "#15803D")
-            self.log(f"[Auto-Update] Đã lưu cấu hình GitHub: {c_new['github_repo']} ({c_new['github_branch']})")
-
-        def _on_check():
-            c_new = _cur_cfg()
-            if not c_new["github_repo"] or "/" not in c_new["github_repo"]:
-                _set_info("Vui lòng nhập tên kho GitHub hợp lệ (ví dụ: ten_user/thong-ke-thep).", "#DC2626")
-                return
-            v_repo.set(c_new["github_repo"])
-            save_update_config(c_new)
-            self.update_cfg = c_new
-            check_btn.configure(state="disabled")
-            apply_btn.configure(state="disabled")
-            _set_info(f"Đang kết nối GitHub ({c_new['github_repo']}, nhánh {c_new['github_branch']})...", "#0284C7")
-
-            def _w():
-                try:
-                    info = check_github_update(c_new, timeout=20)
-                    state_holder["info"] = info
-                    def _done():
-                        if not win.winfo_exists():
-                            return
-                        check_btn.configure(state="normal")
-                        if info["has_update"]:
-                            self._pending_update_info = info
-                            self.update_btn.configure(text=f"🔄 Có bản v{info['remote_version']}!", bg="#16A34A")
-                            apply_btn.configure(state="normal")
-                            _set_info(
-                                f"✨ CÓ BẢN CẬP NHẬT MỚI: v{info['remote_version']} (hiện tại: v{APP_VERSION})\n"
-                                f"Nguồn kiểm tra: {info['source']}\n"
-                                f"Nội dung: {info.get('changelog') or 'Bản cập nhật mới nhất trên GitHub.'}\n"
-                                "Bấm nút '⬇ Cập nhật & Khởi động lại' để cài tự động!",
-                                "#15803D",
-                            )
-                        else:
-                            apply_btn.configure(state="normal")
-                            _set_info(
-                                f"✓ Bạn đang dùng phiên bản mới nhất! (Hiện tại: v{APP_VERSION} | Trên GitHub: v{info['remote_version']})\n"
-                                f"Nguồn kiểm tra: {info['source']}\n"
-                                "(Nếu muốn ép tải lại nguyên bản từ GitHub, bạn vẫn có thể bấm '⬇ Cập nhật & Khởi động lại').",
-                                "#0F766E",
-                            )
-                    win.after(0, _done)
-                except Exception as exc:
-                    _set_info(f"❌ Lỗi kiểm tra cập nhật:\n{exc}", "#DC2626")
-                    win.after(0, lambda: check_btn.configure(state="normal") if win.winfo_exists() else None)
-
-            threading.Thread(target=_w, daemon=True).start()
-
-        def _on_apply():
-            c_new = _cur_cfg()
-            save_update_config(c_new)
-            info = state_holder.get("info")
-            if not info:
-                info = {
-                    "current_version": APP_VERSION,
-                    "remote_version": "mới nhất",
-                    "download_url": f"https://raw.githubusercontent.com/{c_new['github_repo']}/{c_new['github_branch']}/{c_new['github_file']}",
-                    "exe_url": "",
-                    "prefetched_code": None,
-                }
-            apply_btn.configure(state="disabled")
-            check_btn.configure(state="disabled")
-            self._run_apply_update(info, c_new, parent_win=win, status_cb=_set_info)
-
-        def _on_gen_manifest():
-            c_new = _cur_cfg()
-            out_p = write_sample_version_json(_get_app_base_dir(), c_new)
-            _set_info(f"Đã tạo file mẫu 'version.json' tại:\n{out_p}\nBạn có thể tải file này lên cùng kho GitHub để hiện ghi chú cập nhật (changelog).", "#15803D")
-            self.log(f"[Auto-Update] Đã tạo file mẫu: {out_p}")
-
-        def _on_rollback():
-            if not messagebox.askyesno("Khôi phục bản cũ", "Quay lại bản sao lưu (.bak) ngay trước lần cập nhật gần nhất và khởi động lại App?", parent=win):
-                return
-            try:
-                tp = rollback_previous_version()
-                messagebox.showinfo("Đã khôi phục", "Đã khôi phục bản cũ thành công! App sẽ tự khởi động lại.", parent=win)
-                win.destroy()
-                self._restart_app_after_update("py", tp)
-            except Exception as exc:
-                _set_info(f"Không khôi phục được: {exc}", "#DC2626")
-
-        check_btn = tk.Button(
-            btn_row, text="🔍 Kiểm tra ngay", font=("Segoe UI", 9, "bold"),
-            bg="#0284C7", fg="white", padx=10, pady=5, relief="flat", cursor="hand2",
-            command=_on_check,
-        )
-        check_btn.pack(side="left", padx=(0, 5))
-
-        apply_btn = tk.Button(
-            btn_row, text="⬇ Cập nhật & Khởi động lại", font=("Segoe UI", 9, "bold"),
-            bg="#15803D", fg="white", padx=10, pady=5, relief="flat", cursor="hand2",
-            state=("normal" if (state_holder["info"] and state_holder["info"].get("has_update")) else "disabled"),
-            command=_on_apply,
-        )
-        apply_btn.pack(side="left", padx=(0, 5))
-
-        tk.Button(
-            btn_row, text="💾 Lưu cấu hình", font=("Segoe UI", 9, "bold"),
-            bg="#1D4ED8", fg="white", padx=10, pady=5, relief="flat", cursor="hand2",
-            command=_on_save_cfg,
-        ).pack(side="left", padx=(0, 5))
-
-        tk.Button(
-            btn_row, text="📄 Tạo version.json", font=("Segoe UI", 9),
-            bg="#E2E8F0", fg="#0F172A", padx=8, pady=5, relief="flat", cursor="hand2",
-            command=_on_gen_manifest,
-        ).pack(side="left", padx=(0, 5))
-
-        tk.Button(
-            btn_row, text="↩ Bản cũ (.bak)", font=("Segoe UI", 9),
-            bg="#FEF3C7", fg="#92400E", padx=8, pady=5, relief="flat", cursor="hand2",
-            command=_on_rollback,
-        ).pack(side="right")
-
-    def _get_splice_mode_code(self) -> str:
-        m = self.splice_mode_var.get()
-        if "30d" in m:
-            return "lap_30d"
-        if "Coupler" in m:
-            return "coupler"
-        if "Bỏ qua" in m:
-            return "skip"
-        return "lap_40d"
-
-    def _get_stock_mm_safe(self) -> int:
-        try:
-            v = int(self.stock_var.get().strip())
-            return v if v > 0 else 11700
-        except Exception:
-            return 11700
-
-    def _save_current_ai_prefs(self):
-        keys_all = _normalize_key_list(self.api_key_var.get().strip(), self.api_keys_list)
-        self.api_keys_list = keys_all
-        self.ai_cfg["api_keys"] = keys_all
-        self.ai_cfg["api_key"] = keys_all[0] if keys_all else ""
-        self.ai_cfg["model"] = self.ai_model_var.get().strip() or "gemini-3.0-flash"
-        self.ai_cfg["thinking_level"] = self.thinking_level_var.get().strip() or "high"
-        self.ai_cfg["models_cache"] = list(self.models_cache or DEFAULT_GEMINI_MODELS)
-        self.ai_cfg["mode"] = self.read_mode_var.get()
-        self.ai_cfg["fast_mode"] = bool(self.fast_mode_var.get())
-        self.ai_cfg["extra_prompt"] = self.extra_prompt_var.get().strip()
-        save_ai_config(self.ai_cfg)
-
-    def _refresh_ai_status_badge(self):
-        mode = self.read_mode_var.get()
-        keys_cnt = len(_normalize_key_list(self.api_key_var.get().strip(), self.api_keys_list))
-        mdl = self.ai_model_var.get().strip() or "gemini-3.0-flash"
-        if mode == "offline":
-            self.ai_status_var.set("• Offline CAD (Không cần mạng)")
-            self.ai_status_lbl.configure(fg="#CBD5E1")
-        elif keys_cnt > 0:
-            k_tag = f" | {keys_cnt} Key" if keys_cnt > 1 else ""
-            self.ai_status_var.set(f"• Sẵn sàng ({mdl}{k_tag})")
-            self.ai_status_lbl.configure(fg="#4ADE80")
-        else:
-            self.ai_status_var.set("• Chưa cài API Key")
-            self.ai_status_lbl.configure(fg="#FBBF24")
-
-    def _on_mode_changed(self):
-        self._refresh_ai_status_badge()
-        self._save_current_ai_prefs()
-        if self.read_mode_var.get() == "online" and not self.api_key_var.get().strip():
-            self.log("[AI Online] Chưa có API Key — bấm nút '⚙ Phiên AI / Key' ở góc phải trên để nhập Key.")
-
-    def open_ai_config_dialog(self):
-        win = tk.Toplevel(self.root)
-        win.title("Cài đặt AI Online — Gemini API (Hỗ trợ xoay vòng nhiều Key)")
-        win.geometry("640x365")
-        win.resizable(False, False)
-        win.transient(self.root)
-        win.grab_set()
-
-        frm = tk.Frame(win, padx=18, pady=14)
-        frm.pack(fill="both", expand=True)
-        frm.columnconfigure(1, weight=1)
-
-        tk.Label(
-            frm,
-            text=(
-                "Nhập Gemini API Key (lấy tại aistudio.google.com → Get API key).\n"
-                "Key chỉ lưu cục bộ trong ai_config.json ngay trên máy bạn. Có thể thêm Key dự phòng để tự xoay vòng khi gặp 429."
-            ),
-            font=("Segoe UI", 9), fg="#334155", justify="left",
-        ).grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 10))
-
-        # Row 1: Primary Gemini API Key + Hiện
-        tk.Label(frm, text="Gemini API Key:", font=("Segoe UI", 9, "bold")).grid(row=1, column=0, sticky="w", pady=(0, 8))
-        key_var = tk.StringVar(value=self.api_key_var.get())
-        key_ent = ttk.Entry(frm, textvariable=key_var, show="*")
-        key_ent.grid(row=1, column=1, columnspan=2, sticky="we", padx=(8, 8), pady=(0, 8))
-
-        show_var = tk.BooleanVar(value=False)
-        def _toggle_show():
-            key_ent.configure(show="" if show_var.get() else "*")
-        ttk.Checkbutton(frm, text="Hiện", variable=show_var, command=_toggle_show).grid(row=1, column=3, sticky="w", pady=(0, 8))
-
-        # Row 2: Backup keys (rotation on HTTP 429)
-        tk.Label(frm, text="Key dự phòng\n(mỗi dòng 1 key):", font=("Segoe UI", 9)).grid(row=2, column=0, sticky="nw", pady=(0, 10))
-        backup_txt = tk.Text(frm, height=3, font=("Consolas", 9), bg="#FFFFFF", fg="#0F172A", relief="solid", bd=1)
-        backup_txt.grid(row=2, column=1, columnspan=3, sticky="we", padx=(8, 0), pady=(0, 10))
-        extra_existing = [k for k in self.api_keys_list if k != self.api_key_var.get().strip()]
-        if extra_existing:
-            backup_txt.insert("1.0", "\n".join(extra_existing))
-
-        # Row 3: Model AI + Level + Tải DS Model
-        tk.Label(frm, text="Model AI:", font=("Segoe UI", 9, "bold")).grid(row=3, column=0, sticky="w", pady=(0, 12))
-
-        mdl_list = list(self.models_cache or DEFAULT_GEMINI_MODELS)
-        cur_mdl = self.ai_model_var.get().strip() or (mdl_list[0] if mdl_list else "gemini-3.0-flash")
-        if cur_mdl and cur_mdl not in mdl_list:
-            mdl_list.insert(0, cur_mdl)
-
-        mdl_var = tk.StringVar(value=cur_mdl)
-        mdl_combo = ttk.Combobox(frm, textvariable=mdl_var, values=mdl_list, width=28)
-        mdl_combo.grid(row=3, column=1, sticky="we", padx=(8, 8), pady=(0, 12))
-
-        lvl_var = tk.StringVar(value=self.thinking_level_var.get() or "high")
-        lvl_combo = ttk.Combobox(frm, textvariable=lvl_var, values=["low", "medium", "high"], width=9, state="readonly")
-        lvl_combo.grid(row=3, column=2, sticky="w", padx=(0, 8), pady=(0, 12))
-
-        fetch_btn = tk.Button(
-            frm, text="🔄 Tải DS Model", font=("Segoe UI", 9, "bold"),
-            bg="#1E293B", fg="white", activebackground="#334155", activeforeground="white",
-            padx=10, pady=3, relief="flat", cursor="hand2",
-        )
-        fetch_btn.grid(row=3, column=3, sticky="e", pady=(0, 12))
-
-        # Row 4: 3 nút chính
-        btn_row = tk.Frame(frm)
-        btn_row.grid(row=4, column=0, columnspan=4, pady=(2, 8))
-
-        auto_btn = tk.Button(
-            btn_row, text="✨ Tự tìm Model rảnh", font=("Segoe UI", 9, "bold"),
-            bg="#7C3AED", fg="white", activebackground="#6D28D9", activeforeground="white",
-            padx=14, pady=6, relief="flat", cursor="hand2",
-        )
-        auto_btn.pack(side="left", padx=(0, 8))
-
-        test_btn = tk.Button(
-            btn_row, text="🔌 Test kết nối", font=("Segoe UI", 9, "bold"),
-            bg="#0D9488", fg="white", activebackground="#0F766E", activeforeground="white",
-            padx=14, pady=6, relief="flat", cursor="hand2",
-        )
-        test_btn.pack(side="left", padx=(0, 8))
-
-        save_btn = tk.Button(
-            btn_row, text="💾 Lưu & Bật AI Online", font=("Segoe UI", 9, "bold"),
-            bg="#1D4ED8", fg="white", activebackground="#1E40AF", activeforeground="white",
-            padx=16, pady=6, relief="flat", cursor="hand2",
-        )
-        save_btn.pack(side="left")
-
-        status_var = tk.StringVar(value="Mẹo: Nhập thêm 1-2 Key dự phòng để khi chạm hạn mức 429 app tự xoay vòng không gián đoạn.")
-        status_lbl = tk.Label(frm, textvariable=status_var, font=("Segoe UI", 9), fg="#334155", wraplength=600, justify="left")
-        status_lbl.grid(row=5, column=0, columnspan=4, sticky="w", pady=(4, 0))
-
-        def _collect_keys():
-            return _normalize_key_list(key_var.get().strip(), backup_txt.get("1.0", "end").strip())
-
-        def _set_busy(busy: bool):
-            st = "disabled" if busy else "normal"
-            for b in (fetch_btn, auto_btn, test_btn, save_btn):
-                try:
-                    b.configure(state=st)
-                except Exception:
-                    pass
-
-        def _set_status(msg: str, color: str = "#334155"):
-            def _u():
-                if win.winfo_exists():
-                    status_var.set(msg)
-                    status_lbl.configure(fg=color)
-            win.after(0, _u)
-
-        def _on_fetch_models():
-            ks = _collect_keys()
-            if not ks:
-                _set_status("Vui lòng nhập ít nhất 1 Gemini API Key trước khi tải DS model.", "#DC2626")
-                return
-            _set_busy(True)
-            _set_status("Đang tải danh sách model từ Google AI Studio...", "#0284C7")
-
-            def _w():
-                try:
-                    live = fetch_available_gemini_models(ks[0], timeout=25)
-                    def _done():
-                        if not win.winfo_exists():
-                            return
-                        if live:
-                            self.models_cache = list(live)
-                            mdl_combo["values"] = live
-                            if mdl_var.get().strip() not in live:
-                                mdl_var.set(live[0])
-                            _set_status(f"Đã tải {len(live)} model khả dụng! Gợi ý đầu bảng: {live[0]}", "#15803D")
-                        else:
-                            _set_status("Không tìm thấy model Gemini nào hỗ trợ generateContent cho Key này.", "#DC2626")
-                    win.after(0, _done)
-                except Exception as exc:
-                    _set_status(f"Lỗi tải DS Model: {exc}", "#DC2626")
-                finally:
-                    win.after(0, lambda: _set_busy(False) if win.winfo_exists() else None)
-
-            threading.Thread(target=_w, daemon=True).start()
-
-        def _on_auto_find():
-            ks = _collect_keys()
-            if not ks:
-                _set_status("Vui lòng nhập Gemini API Key trước khi tự tìm model rảnh.", "#DC2626")
-                return
-            _set_busy(True)
-
-            def _w():
-                try:
-                    best_m, live, info = find_free_working_gemini_model(
-                        ks[0],
-                        candidate_models=list(mdl_combo["values"]),
-                        backup_keys=ks[1:],
-                        progress_fn=lambda msg: _set_status(msg, "#7C3AED"),
-                    )
-                    def _done():
-                        if not win.winfo_exists():
-                            return
-                        if live:
-                            self.models_cache = list(live)
-                            mdl_combo["values"] = live
-                        mdl_var.set(best_m)
-                        _set_status(f"Đã tìm thấy model rảnh: {best_m} — {info}. Bấm '💾 Lưu & Bật AI Online'!", "#15803D")
-                    win.after(0, _done)
-                except Exception as exc:
-                    _set_status(f"Lỗi tự tìm model rảnh: {exc}", "#DC2626")
-                finally:
-                    win.after(0, lambda: _set_busy(False) if win.winfo_exists() else None)
-
-            threading.Thread(target=_w, daemon=True).start()
-
-        def _on_test_key():
-            ks = _collect_keys()
-            m = mdl_var.get().strip()
-            if not ks:
-                _set_status("Vui lòng nhập API Key trước khi test kết nối.", "#DC2626")
-                return
-            if not m:
-                _set_status("Vui lòng chọn hoặc nhập tên Model AI.", "#DC2626")
-                return
-            _set_busy(True)
-            _set_status(f"Đang test kết nối model '{m}' ({len(ks)} key)...", "#0D9488")
-
-            def _w():
-                try:
-                    ans = test_gemini_api_key(ks[0], model=m, backup_keys=ks[1:])
-                    _set_status(f"Kết nối THÀNH CÔNG ({m}, {len(ks)} key)! Phản hồi: {ans}", "#15803D")
-                except Exception as exc:
-                    _set_status(f"Lỗi kết nối ({m}): {exc}", "#DC2626")
-                finally:
-                    win.after(0, lambda: _set_busy(False) if win.winfo_exists() else None)
-
-            threading.Thread(target=_w, daemon=True).start()
-
-        def _on_save_enable():
-            ks = _collect_keys()
-            m = mdl_var.get().strip() or "gemini-3.0-flash"
-            l = lvl_var.get().strip() or "high"
-            self.api_keys_list = ks
-            self.api_key_var.set(ks[0] if ks else "")
-            self.ai_model_var.set(m)
-            self.thinking_level_var.set(l)
-            cur_vals = list(mdl_combo["values"])
-            if m and m not in cur_vals:
-                cur_vals.insert(0, m)
-            if cur_vals:
-                self.models_cache = cur_vals
-            if ks:
-                self.read_mode_var.set("online")
-            self._save_current_ai_prefs()
-            self._refresh_ai_status_badge()
-            self.log(f"[Phiên AI] Đã lưu & bật AI Online | Model={m} | Mức={l} | Số Key={len(ks)}")
-            win.destroy()
-
-        fetch_btn.configure(command=_on_fetch_models)
-        auto_btn.configure(command=_on_auto_find)
-        test_btn.configure(command=_on_test_key)
-        save_btn.configure(command=_on_save_enable)
-
-    def log(self, msg: str):
-        def _append():
-            self.log_box.configure(state="normal")
-            self.log_box.insert("end", msg + "\n")
-            self.log_box.see("end")
-            self.log_box.configure(state="disabled")
-        self.root.after(0, _append)
-
-    def browse_dxf(self):
-        path = filedialog.askopenfilename(
-            title="Chọn file bản vẽ AutoCAD (.dwg / .dxf)",
-            filetypes=[("AutoCAD DWG / DXF", "*.dwg *.dxf"), ("AutoCAD DWG", "*.dwg"), ("AutoCAD DXF", "*.dxf"), ("Tất cả tệp", "*.*")],
-        )
-        if path:
-            self.dxf_var.set(path)
-            base_dir = os.path.dirname(path)
-            stem = os.path.splitext(os.path.basename(path))[0]
-            self.out_var.set(os.path.join(base_dir, f"Thong_ke_thep_{stem}.xlsx"))
-            self.load_cad_check_data(silent=True)
-
-    def browse_multi_dxf(self):
-        paths = filedialog.askopenfilenames(
-            title="Chọn nhiều file bản vẽ AutoCAD (.dwg / .dxf)",
-            filetypes=[("AutoCAD DWG / DXF", "*.dwg *.dxf"), ("AutoCAD DWG", "*.dwg"), ("AutoCAD DXF", "*.dxf"), ("Tất cả tệp", "*.*")],
-        )
-        if paths:
-            self.dxf_var.set(" ; ".join(paths))
-            base_dir = os.path.dirname(paths[0])
-            self.out_var.set(os.path.join(base_dir, "Thong_ke_thep_Tong_Hop_Da_File.xlsx"))
-            self.load_cad_check_data(silent=True)
-
-    def browse_out(self):
-        path = filedialog.asksaveasfilename(
-            title="Lưu file Excel thống kê thép",
-            defaultextension=".xlsx",
-            filetypes=[("Excel Workbook", "*.xlsx")],
-        )
-        if path:
-            self.out_var.set(path)
-
-    def open_output_file(self):
-        out_p = self.out_var.get().strip()
-        if out_p and os.path.exists(out_p):
-            if sys.platform.startswith("win"):
-                os.startfile(out_p)
-            elif sys.platform == "darwin":
-                subprocess.Popen(["open", out_p])
-            else:
-                subprocess.Popen(["xdg-open", out_p])
-        else:
-            messagebox.showinfo("Chưa có file", "Chưa tìm thấy file Excel đầu ra. Hãy bấm XUẤT EXCEL trước.")
-
-    def _update_dia_combobox(self):
-        dias = sorted({int(it.get("dia", 0) or 0) for c in self._all_cad_components for it in c.get("items", []) if it.get("dia")})
-        vals = ["Tất cả"] + [f"Ø{d}" for d in dias]
-        self.dia_combo["values"] = vals
-        if self.chk_dia_var.get() not in vals:
-            self.chk_dia_var.set("Tất cả")
-
-    def _filter_cad_components(self):
-        q_c = self.chk_comp_var.get().strip().upper()
-        q_s = self.chk_sh_var.get().strip().upper()
-        q_d = self.chk_dia_var.get().strip()
-        want_dia = int(q_d.replace("Ø", "")) if q_d.startswith("Ø") and q_d[1:].isdigit() else None
-        only_warn = bool(self.only_warn_var.get())
-
-        out = []
-        for comp_idx, comp in enumerate(self._all_cad_components):
-            disp_n = str(comp.get("disp_name", ""))
-            b_code = str(comp.get("beam_code", ""))
-            c_ok = (not q_c) or (q_c in disp_n.upper()) or (q_c in b_code.upper())
-            matched = []
-            matched_refs = []
-            for item_idx, it in enumerate(comp.get("items", [])):
-                sh_v = str(it.get("sh", "")).strip()
-                dia_v = int(it.get("dia", 0) or 0)
-                s_ok = (not q_s) or (q_s == sh_v.upper()) or (q_s in sh_v.upper())
-                d_ok = (want_dia is None) or (dia_v == want_dia)
-                w_ok = (not only_warn) or ((comp_idx, item_idx) in self._warnings_map)
-                if c_ok and s_ok and d_ok and w_ok:
-                    matched.append(it)
-                    matched_refs.append((comp_idx, item_idx))
-            if matched:
-                cp = dict(comp)
-                cp["items"] = matched
-                cp["_refs"] = matched_refs
-                out.append(cp)
-        return out
-
-    def refresh_cad_check_views(self):
-        self._warnings_map = detect_rebar_warnings(self._all_cad_components, stock_mm=self._get_stock_mm_safe())
-        warn_cnt = len(self._warnings_map)
-        self.only_warn_chk.configure(text=f"⚠ Chỉ xem cảnh báo ({warn_cnt})")
-
-        for iid in self.preview_tree.get_children():
-            self.preview_tree.delete(iid)
-        for iid in self.sum_tree.get_children():
-            self.sum_tree.delete(iid)
-        self._row_index_map.clear()
-
-        self._filtered_cad_components = self._filter_cad_components()
-        tot_rows = 0
-        tot_bars = 0
-        tot_m = 0.0
-        tot_kg = 0.0
-        grouped_sum = defaultdict(lambda: {"nhom": "", "count": 0, "bars": 0, "m": 0.0, "kg": 0.0})
-
-        for comp in self._filtered_cad_components:
-            sl_ck = int(comp.get("sl", 1) or 1)
-            refs = comp.get("_refs", [])
-            for idx_local, it in enumerate(comp.get("items", [])):
-                tot_rows += 1
-                ref_key = refs[idx_local] if idx_local < len(refs) else None
-                sh_v = str(it.get("sh", ""))
-                stype_v = str(it.get("stype", "straight"))
-                dims_d = it.get("dims") or {}
-                dims_s = " + ".join(f"{k}={v}" for k, v in dims_d.items())
-                dia_v = int(it.get("dia", 0) or 0)
-                len_v = int(it.get("L", 0) or 0)
-                cnt_1ck = int(it.get("cnt_per_ck", 1) or 1)
-                bars_v = sl_ck * cnt_1ck
-                m_v = len_v * bars_v / 1000.0
-                kg_v = m_v * (math.pi * (dia_v ** 2) / 4.0 * 0.00785)
-                x_v = float(it.get("x", 0.0) or 0.0)
-                y_v = float(it.get("y", 0.0) or 0.0)
-
-                w_info = self._warnings_map.get(ref_key)
-                if w_info:
-                    tag_use = w_info[0]
-                    warn_txt = w_info[1]
-                else:
-                    tag_use = "even" if (tot_rows % 2 == 0) else "odd"
-                    warn_txt = ""
-
-                tot_bars += bars_v
-                tot_m += m_v
-                tot_kg += kg_v
-
-                iid = self.preview_tree.insert(
-                    "",
-                    "end",
-                    values=(
-                        comp.get("beam_code", ""),
-                        comp.get("disp_name", ""),
-                        sh_v,
-                        stype_v,
-                        dims_s,
-                        dia_v,
-                        f"{len_v:,}",
-                        sl_ck,
-                        cnt_1ck,
-                        f"{bars_v:,}",
-                        f"{m_v:,.2f}",
-                        f"{kg_v:,.2f}",
-                        f"{x_v:.1f}",
-                        f"{y_v:.1f}",
-                        warn_txt,
-                        it.get("note", ""),
-                    ),
-                    tags=(tag_use,),
-                )
-                if ref_key is not None:
-                    self._row_index_map[iid] = ref_key
-
-                gkey = (comp.get("disp_name", ""), dia_v)
-                grouped_sum[gkey]["nhom"] = comp.get("beam_code", "")
-                grouped_sum[gkey]["count"] += 1
-                grouped_sum[gkey]["bars"] += bars_v
-                grouped_sum[gkey]["m"] += m_v
-                grouped_sum[gkey]["kg"] += kg_v
-
-        for (ck_n, d_v), st_d in sorted(grouped_sum.items()):
-            self.sum_tree.insert(
-                "",
-                "end",
-                values=(
-                    st_d["nhom"],
-                    ck_n,
-                    f"Ø{d_v}",
-                    st_d["count"],
-                    f"{st_d['bars']:,}",
-                    f"{st_d['m']:,.2f}",
-                    f"{st_d['kg']:,.2f}",
-                ),
-            )
-
-        all_rows_cnt = sum(len(c.get("items", [])) for c in self._all_cad_components)
-        warn_badge = f" | ⚠ Cảnh báo: {warn_cnt}" if warn_cnt > 0 else " | ✓ Không lỗi"
-        self.chk_summary_var.set(
-            f"Hiển thị: {tot_rows}/{all_rows_cnt} dòng | Tổng thanh: {tot_bars:,} | "
-            f"Tổng dài: {tot_m:,.2f} m | Tổng KL: {tot_kg:,.2f} kg ({tot_kg/1000.0:,.3f} tấn){warn_badge}"
-        )
-        # Tự giữ trạng thái sắp xếp nếu người dùng đang bật sort cột
-        if self._det_sort_state.get("col"):
-            self._apply_tree_sort(
-                self.preview_tree, self._det_col_headers, self._det_numeric_cols,
-                self._det_sort_state["col"], self._det_sort_state["rev"], keep_warn_tags=True,
-            )
-        if self._sum_sort_state.get("col"):
-            self._apply_tree_sort(
-                self.sum_tree, self._sum_col_headers, self._sum_numeric_cols,
-                self._sum_sort_state["col"], self._sum_sort_state["rev"], keep_warn_tags=False,
-            )
-
-    def _update_sort_headings(self, tree: ttk.Treeview, headers_map: dict, active_col, reverse: bool):
-        for cid, base_txt in headers_map.items():
-            if cid == active_col:
-                arrow = " ▼" if reverse else " ▲"
-                tree.heading(cid, text=f"{base_txt}{arrow}")
-            else:
-                tree.heading(cid, text=base_txt)
-
-    def _apply_tree_sort(self, tree: ttk.Treeview, headers_map: dict, numeric_cols: set, col_id: str, reverse: bool, keep_warn_tags: bool = False):
-        is_num = col_id in numeric_cols
-        rows_data = [(tree.set(iid, col_id), iid) for iid in tree.get_children("")]
-        rows_data.sort(key=lambda pair: _tree_sort_key(pair[0], is_numeric=is_num), reverse=reverse)
-        for idx_pos, (_, iid) in enumerate(rows_data):
-            tree.move(iid, "", idx_pos)
-            if keep_warn_tags:
-                cur_tags = set(tree.item(iid, "tags") or ())
-                if "err" not in cur_tags and "warn" not in cur_tags:
-                    tree.item(iid, tags=("even" if ((idx_pos + 1) % 2 == 0) else "odd",))
-        self._update_sort_headings(tree, headers_map, col_id, reverse)
-
-    def _on_click_sort_detail(self, col_id: str):
-        cur_col = self._det_sort_state.get("col")
-        cur_rev = self._det_sort_state.get("rev", False)
-        if cur_col != col_id:
-            self._det_sort_state = {"col": col_id, "rev": False}
-            self._apply_tree_sort(self.preview_tree, self._det_col_headers, self._det_numeric_cols, col_id, False, keep_warn_tags=True)
-        elif not cur_rev:
-            self._det_sort_state = {"col": col_id, "rev": True}
-            self._apply_tree_sort(self.preview_tree, self._det_col_headers, self._det_numeric_cols, col_id, True, keep_warn_tags=True)
-        else:
-            # Bấm lần 3: trả về thứ tự mặc định của bản vẽ
-            self._det_sort_state = {"col": None, "rev": False}
-            self._update_sort_headings(self.preview_tree, self._det_col_headers, None, False)
-            self.refresh_cad_check_views()
-
-    def _on_click_sort_summary(self, col_id: str):
-        cur_col = self._sum_sort_state.get("col")
-        cur_rev = self._sum_sort_state.get("rev", False)
-        if cur_col != col_id:
-            self._sum_sort_state = {"col": col_id, "rev": False}
-            self._apply_tree_sort(self.sum_tree, self._sum_col_headers, self._sum_numeric_cols, col_id, False, keep_warn_tags=False)
-        elif not cur_rev:
-            self._sum_sort_state = {"col": col_id, "rev": True}
-            self._apply_tree_sort(self.sum_tree, self._sum_col_headers, self._sum_numeric_cols, col_id, True, keep_warn_tags=False)
-        else:
-            self._sum_sort_state = {"col": None, "rev": False}
-            self._update_sort_headings(self.sum_tree, self._sum_col_headers, None, False)
-            self.refresh_cad_check_views()
-
-    def _build_ordered_rows_for_export(self, filtered_only: bool = False):
-        """
-        Trả về danh sách phẳng [(comp_dict, item_dict), ...] theo ĐÚNG THỨ TỰ từng dòng
-        người dùng đã sort trên bảng Tab 1 (giữ nguyên thứ tự toàn cục giữa mọi cấu kiện).
-        """
-        tree_iids = list(self.preview_tree.get_children(""))
-        if filtered_only:
-            rows = []
-            for iid in tree_iids:
-                ref = self._row_index_map.get(iid)
-                if ref is not None:
-                    c_idx, i_idx = ref
-                    if 0 <= c_idx < len(self._all_cad_components):
-                        c = self._all_cad_components[c_idx]
-                        items = c.get("items", [])
-                        if 0 <= i_idx < len(items):
-                            rows.append((c, items[i_idx]))
-            return rows
-
-        # Nếu đang không lọc (tất cả các dòng đều đang hiển thị trên bảng Tab 1), lấy trực tiếp từ thứ tự Treeview
-        all_cnt = sum(len(c.get("items", [])) for c in self._all_cad_components)
-        if len(tree_iids) == all_cnt and all_cnt > 0:
-            rows = []
-            for iid in tree_iids:
-                ref = self._row_index_map.get(iid)
-                if ref is not None:
-                    c_idx, i_idx = ref
-                    rows.append((self._all_cad_components[c_idx], self._all_cad_components[c_idx]["items"][i_idx]))
-            return rows
-
-        # Nếu người dùng đang lọc nhưng bấm "XUẤT EXCEL (Toàn bộ)", lấy toàn bộ dòng và sort toàn cục theo đúng cột đang chọn
-        rows = [
-            (c_idx, i_idx, c, it)
-            for c_idx, c in enumerate(self._all_cad_components)
-            for i_idx, it in enumerate(c.get("items", []))
-        ]
-        col_id = self._det_sort_state.get("col")
-        if not col_id:
-            return [(c, it) for _, _, c, it in rows]
-
-        rev = bool(self._det_sort_state.get("rev", False))
-        is_num = col_id in self._det_numeric_cols
-
-        def _row_col_str(c_idx, i_idx, c, it):
-            sl_ck = int(c.get("sl", 1) or 1)
-            dia = int(it.get("dia", 0) or 0)
-            L_v = int(it.get("L", 0) or 0)
-            cnt = int(it.get("cnt_per_ck", 1) or 1)
-            bars = sl_ck * cnt
-            m_v = L_v * bars / 1000.0
-            kg_v = m_v * (math.pi * (dia ** 2) / 4.0 * 0.00785)
-            if col_id == "nhom":
-                return c.get("beam_code", "")
-            if col_id == "caukien":
-                return c.get("disp_name", "")
-            if col_id == "sh":
-                return str(it.get("sh", ""))
-            if col_id == "hinhdang":
-                return str(it.get("stype", ""))
-            if col_id == "kichthuoc":
-                return " + ".join(f"{k}={v}" for k, v in (it.get("dims") or {}).items())
-            if col_id == "dia":
-                return str(dia)
-            if col_id == "len_mm":
-                return str(L_v)
-            if col_id == "sl_ck":
-                return str(sl_ck)
-            if col_id == "sl_1ck":
-                return str(cnt)
-            if col_id == "tong_thanh":
-                return str(bars)
-            if col_id == "tong_dai":
-                return f"{m_v:.4f}"
-            if col_id == "tong_kl":
-                return f"{kg_v:.4f}"
-            if col_id == "coord_x":
-                return f"{float(it.get('x', 0.0) or 0.0):.2f}"
-            if col_id == "coord_y":
-                return f"{float(it.get('y', 0.0) or 0.0):.2f}"
-            if col_id == "canhbao":
-                w_info = self._warnings_map.get((c_idx, i_idx))
-                return w_info[1] if w_info else ""
-            if col_id == "ghichu":
-                return str(it.get("note", ""))
-            return ""
-
-        rows.sort(key=lambda tup: _tree_sort_key(_row_col_str(*tup), is_numeric=is_num), reverse=rev)
-        return [(c, it) for _, _, c, it in rows]
-
-    def _on_tree_select(self, _event=None):
-        sel = self.preview_tree.selection()
-        if not sel or sel[0] not in self._row_index_map:
-            return
-        c_idx, i_idx = self._row_index_map[sel[0]]
-        if not (0 <= c_idx < len(self._all_cad_components)):
-            return
-        comp = self._all_cad_components[c_idx]
-        items = comp.get("items", [])
-        if not (0 <= i_idx < len(items)):
-            return
-        it = items[i_idx]
-        stype = it.get("stype", "straight")
-        dims = it.get("dims") or {"F": it.get("L", 0)}
-        draw_rebar_shape_on_canvas(self.shape_canvas, stype, dims, custom_pts=it.get('shape_pts'))
-
-        w_info = self._warnings_map.get((c_idx, i_idx))
-        w_str = f"\n⚠ CẢNH BÁO: {w_info[1]}" if w_info else "\n✓ Kiểm tra tự động: Hợp lệ"
-        dims_txt = " + ".join(f"{k}={v:,}" for k, v in dims.items())
-        self.shape_info_var.set(
-            f"Cấu kiện: {comp.get('disp_name')}  |  Số hiệu: {it.get('sh')}  |  Ø{it.get('dia')}  |  "
-            f"L = {int(it.get('L', 0) or 0):,} mm  |  SL = {comp.get('sl', 1)}×{it.get('cnt_per_ck', 1)} thanh\n"
-            f"Hình dáng: {stype} ({dims_txt})  |  Tọa độ CAD: X={float(it.get('x', 0) or 0):.1f}, Y={float(it.get('y', 0) or 0):.1f}"
-            f"{w_str}"
-        )
-
-    def _on_tree_right_click(self, event):
-        iid = self.preview_tree.identify_row(event.y)
-        if iid:
-            self.preview_tree.selection_set(iid)
-            self._on_tree_select()
-            try:
-                self.row_menu.tk_popup(event.x_root, event.y_root)
-            finally:
-                self.row_menu.grab_release()
-
-    def reset_cad_check_filter(self):
-        self.chk_comp_var.set("")
-        self.chk_sh_var.set("")
-        self.chk_dia_var.set("Tất cả")
-        self.only_warn_var.set(False)
-        self._det_sort_state = {"col": None, "rev": False}
-        self._sum_sort_state = {"col": None, "rev": False}
-        self._update_sort_headings(self.preview_tree, self._det_col_headers, None, False)
-        self._update_sort_headings(self.sum_tree, self._sum_col_headers, None, False)
-        self.refresh_cad_check_views()
-
-    def zoom_selected_bar_live(self):
-        sel = self.preview_tree.selection()
-        if not sel or sel[0] not in self._row_index_map:
-            messagebox.showinfo("Chưa chọn dòng", "Hãy chọn 1 dòng thanh thép trên Bảng Chi Tiết Cốt Thép trước.")
-            return
-        c_idx, i_idx = self._row_index_map[sel[0]]
-        comp = self._all_cad_components[c_idx]
-        it = comp["items"][i_idx]
-        x_v = float(it.get("x", 0.0) or 0.0)
-        y_v = float(it.get("y", 0.0) or 0.0)
-        zoom_cmd = f"_ZOOM _C {x_v:.1f},{y_v:.1f} 1750"
-        try:
-            self.root.clipboard_clear()
-            self.root.clipboard_append(zoom_cmd)
-        except Exception:
-            pass
-
-        def _zoom_worker():
-            ok, msg = zoom_autocad_live(x_v, y_v, 1750.0)
-            self.log(
-                f"[Zoom CAD] {comp.get('beam_code')} | SH={it.get('sh')} | Ø{it.get('dia')} L={it.get('L')} "
-                f"| XY=({x_v:.1f}, {y_v:.1f}) -> {msg}" + ("" if ok else f" ({zoom_cmd})")
-            )
-
-        threading.Thread(target=_zoom_worker, daemon=True).start()
-
-    def _open_item_editor(self, edit_ref=None):
-        """Hộp thoại Thêm mới hoặc Sửa trực tiếp 1 dòng thanh thép."""
-        is_edit = edit_ref is not None
-        if is_edit:
+        tbl.setRowCount(len(shortcuts_data))
+        for r, (k, d) in enumerate(shortcuts_data):
+            it1 = QTableWidgetItem(k); it1.setFont(QFont("Segoe UI", 9, QFont.Bold))
+            it2 = QTableWidgetItem(d)
+            tbl.setItem(r, 0, it1)
+            tbl.setItem(r, 1, it2)
+        lay.addWidget(tbl, 1)
+
+        btn = QPushButton("Đóng (Esc)")
+        btn.setObjectName("PrimaryBtn")
+        btn.clicked.connect(self.accept)
+        lay.addWidget(btn, alignment=Qt.AlignRight)
+
+
+class ItemEditorDialog(QDialog):
+    def __init__(self, parent_app, edit_ref=None):
+        super().__init__(parent_app)
+        self.parent_app = parent_app
+        self.edit_ref = edit_ref
+        self.is_edit = edit_ref is not None
+        self.setWindowTitle("Sửa dòng cốt thép" if self.is_edit else "Thêm dòng cốt thép mới")
+        self.setFixedSize(560, 460)
+
+        if self.is_edit:
             c_idx, i_idx = edit_ref
-            comp = self._all_cad_components[c_idx]
+            comp = parent_app._all_cad_components[c_idx]
             it = comp["items"][i_idx]
             init_ck = comp.get("disp_name", "")
             init_nhom = comp.get("beam_code", "")
@@ -5697,10 +4397,10 @@ class RebarApp:
             init_y = float(it.get("y", 0.0) or 0.0)
             init_note = str(it.get("note", ""))
         else:
-            sel = self.preview_tree.selection()
-            if sel and sel[0] in self._row_index_map:
-                c_sel, _ = self._row_index_map[sel[0]]
-                base_c = self._all_cad_components[c_sel]
+            sel_ref = parent_app._get_selected_row_ref()
+            if sel_ref is not None:
+                c_sel, _ = sel_ref
+                base_c = parent_app._all_cad_components[c_sel]
                 init_ck = base_c.get("disp_name", "D1 (SL=1)")
                 init_nhom = base_c.get("beam_code", "D1")
                 init_sl = int(base_c.get("sl", 1) or 1)
@@ -5710,243 +4410,1385 @@ class RebarApp:
             init_stype, init_dims, init_dia, init_L, init_cnt = "straight", "F=4000", 16, 4000, 2
             init_x, init_y, init_note = 0.0, 0.0, "Nhập tay"
 
-        win = tk.Toplevel(self.root)
-        win.title("Sửa dòng cốt thép" if is_edit else "Thêm dòng cốt thép mới")
-        win.geometry("540x430")
-        win.resizable(False, False)
-        win.transient(self.root)
-        win.grab_set()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        grid = QGridLayout()
+        grid.setSpacing(8)
 
-        frm = tk.Frame(win, padx=16, pady=12)
-        frm.pack(fill="both", expand=True)
-        frm.columnconfigure(1, weight=1)
-        frm.columnconfigure(3, weight=1)
+        self.e_ck = QLineEdit(init_ck)
+        self.e_nhom = QLineEdit(init_nhom)
+        self.e_sl = QLineEdit(str(init_sl))
+        self.e_sh = QLineEdit(init_sh)
+        self.c_stype = QComboBox(); self.c_stype.addItems(SHAPE_CHOICES); self.c_stype.setCurrentText(init_stype)
+        self.e_dims = QLineEdit(init_dims)
+        self.c_dia = QComboBox(); self.c_dia.setEditable(True); self.c_dia.addItems([str(d) for d in sorted(STANDARD_TCVN_DIAS)]); self.c_dia.setCurrentText(str(init_dia))
+        self.e_L = QLineEdit(str(init_L))
+        self.e_cnt = QLineEdit(str(init_cnt))
+        self.e_x = QLineEdit(f"{init_x:.1f}")
+        self.e_y = QLineEdit(f"{init_y:.1f}")
+        self.e_note = QLineEdit(init_note)
 
-        v_ck = tk.StringVar(value=init_ck)
-        v_nhom = tk.StringVar(value=init_nhom)
-        v_sl = tk.StringVar(value=str(init_sl))
-        v_sh = tk.StringVar(value=init_sh)
-        v_stype = tk.StringVar(value=init_stype)
-        v_dims = tk.StringVar(value=init_dims)
-        v_dia = tk.StringVar(value=str(init_dia))
-        v_L = tk.StringVar(value=str(init_L))
-        v_cnt = tk.StringVar(value=str(init_cnt))
-        v_x = tk.StringVar(value=f"{init_x:.1f}")
-        v_y = tk.StringVar(value=f"{init_y:.1f}")
-        v_note = tk.StringVar(value=init_note)
+        grid.addWidget(QLabel("Tên Cấu kiện:"), 0, 0); grid.addWidget(self.e_ck, 0, 1, 1, 3)
+        grid.addWidget(QLabel("Nhóm / Mã dầm:"), 1, 0); grid.addWidget(self.e_nhom, 1, 1)
+        grid.addWidget(QLabel("SL Cấu kiện:"), 1, 2); grid.addWidget(self.e_sl, 1, 3)
+        grid.addWidget(QLabel("Số hiệu (SH):"), 2, 0); grid.addWidget(self.e_sh, 2, 1)
+        grid.addWidget(QLabel("Hình dáng:"), 2, 2); grid.addWidget(self.c_stype, 2, 3)
+        grid.addWidget(QLabel("Kích thước đoạn:"), 3, 0); grid.addWidget(self.e_dims, 3, 1, 1, 3)
+        grid.addWidget(QLabel("Đường kính Ø:"), 4, 0); grid.addWidget(self.c_dia, 4, 1)
+        grid.addWidget(QLabel("Chiều dài L (mm):"), 4, 2); grid.addWidget(self.e_L, 4, 3)
+        grid.addWidget(QLabel("SL 1 Cấu kiện:"), 5, 0); grid.addWidget(self.e_cnt, 5, 1)
+        grid.addWidget(QLabel("Tọa độ X / Y:"), 5, 2)
+        xy_w = QWidget(); xy_l = QHBoxLayout(xy_w); xy_l.setContentsMargins(0, 0, 0, 0)
+        xy_l.addWidget(self.e_x); xy_l.addWidget(self.e_y)
+        grid.addWidget(xy_w, 5, 3)
+        grid.addWidget(QLabel("Ghi chú:"), 6, 0); grid.addWidget(self.e_note, 6, 1, 1, 3)
+        lay.addLayout(grid)
 
-        tk.Label(frm, text="Tên Cấu kiện:", font=("Segoe UI", 9, "bold")).grid(row=0, column=0, sticky="w", pady=4)
-        ttk.Entry(frm, textvariable=v_ck).grid(row=0, column=1, columnspan=3, sticky="we", padx=(6, 0), pady=4)
+        self.mini_lbl = QLabel()
+        self.mini_lbl.setAlignment(Qt.AlignCenter)
+        self.mini_lbl.setFixedHeight(78)
+        self.mini_lbl.setStyleSheet("background-color: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 8px;")
+        lay.addWidget(self.mini_lbl)
 
-        tk.Label(frm, text="Nhóm / Mã dầm:", font=("Segoe UI", 9)).grid(row=1, column=0, sticky="w", pady=4)
-        ttk.Entry(frm, textvariable=v_nhom).grid(row=1, column=1, sticky="we", padx=(6, 8), pady=4)
-        tk.Label(frm, text="SL Cấu kiện:", font=("Segoe UI", 9)).grid(row=1, column=2, sticky="w", pady=4)
-        ttk.Entry(frm, textvariable=v_sl, width=10).grid(row=1, column=3, sticky="we", padx=(6, 0), pady=4)
+        self.e_dims.textChanged.connect(lambda: self._update_preview(True))
+        self.c_stype.currentTextChanged.connect(lambda: self._update_preview(True))
+        self._update_preview(False)
 
-        tk.Label(frm, text="Số hiệu (SH):", font=("Segoe UI", 9, "bold")).grid(row=2, column=0, sticky="w", pady=4)
-        ttk.Entry(frm, textvariable=v_sh).grid(row=2, column=1, sticky="we", padx=(6, 8), pady=4)
-        tk.Label(frm, text="Hình dáng:", font=("Segoe UI", 9, "bold")).grid(row=2, column=2, sticky="w", pady=4)
-        st_cb = ttk.Combobox(frm, textvariable=v_stype, values=SHAPE_CHOICES, state="readonly")
-        st_cb.grid(row=2, column=3, sticky="we", padx=(6, 0), pady=4)
+        bot = QHBoxLayout()
+        bot.addStretch()
+        b_save = QPushButton("💾 Lưu thay đổi"); b_save.setObjectName("ExcelBtn"); b_save.clicked.connect(self._on_save)
+        b_cancel = QPushButton("Hủy (Esc)"); b_cancel.clicked.connect(self.reject)
+        bot.addWidget(b_save); bot.addWidget(b_cancel)
+        lay.addLayout(bot)
 
-        tk.Label(frm, text="Kích thước đoạn:", font=("Segoe UI", 9)).grid(row=3, column=0, sticky="w", pady=4)
-        dims_ent = ttk.Entry(frm, textvariable=v_dims)
-        dims_ent.grid(row=3, column=1, columnspan=3, sticky="we", padx=(6, 0), pady=4)
+        QShortcut(QKeySequence("Ctrl+S"), self, activated=self._on_save)
 
-        tk.Label(frm, text="Đường kính Ø:", font=("Segoe UI", 9, "bold")).grid(row=4, column=0, sticky="w", pady=4)
-        ttk.Combobox(frm, textvariable=v_dia, values=[str(d) for d in sorted(STANDARD_TCVN_DIAS)]).grid(row=4, column=1, sticky="we", padx=(6, 8), pady=4)
-        tk.Label(frm, text="Chiều dài L (mm):", font=("Segoe UI", 9, "bold")).grid(row=4, column=2, sticky="w", pady=4)
-        ttk.Entry(frm, textvariable=v_L).grid(row=4, column=3, sticky="we", padx=(6, 0), pady=4)
+    def _update_preview(self, auto_calc=False):
+        try:
+            fb = int(self.e_L.text().strip().replace(",", "") or 0)
+        except Exception:
+            fb = 0
+        d_parsed = parse_dims_string(self.e_dims.text(), fallback_L=fb)
+        st = self.c_stype.currentText() or "straight"
+        if auto_calc:
+            calc_l = calc_length_from_dims(st, d_parsed, 0)
+            if calc_l > 0:
+                self.e_L.setText(str(calc_l))
+        pm = self.parent_app._get_shape_pixmap(st, w=320, h=64)
+        self.mini_lbl.setPixmap(pm)
 
-        tk.Label(frm, text="SL 1 Cấu kiện:", font=("Segoe UI", 9, "bold")).grid(row=5, column=0, sticky="w", pady=4)
-        ttk.Entry(frm, textvariable=v_cnt).grid(row=5, column=1, sticky="we", padx=(6, 8), pady=4)
-        tk.Label(frm, text="Tọa độ X / Y:", font=("Segoe UI", 9)).grid(row=5, column=2, sticky="w", pady=4)
-        xy_f = tk.Frame(frm)
-        xy_f.grid(row=5, column=3, sticky="we", padx=(6, 0), pady=4)
-        ttk.Entry(xy_f, textvariable=v_x, width=8).pack(side="left", padx=(0, 4))
-        ttk.Entry(xy_f, textvariable=v_y, width=8).pack(side="left")
+    def _on_save(self):
+        try:
+            sl_v = max(1, int(self.e_sl.text().strip()))
+            dia_v = int(self.c_dia.currentText().strip())
+            L_v = int(self.e_L.text().strip().replace(",", ""))
+            cnt_v = max(1, int(self.e_cnt.text().strip()))
+            xv = float(self.e_x.text().strip() or 0.0)
+            yv = float(self.e_y.text().strip() or 0.0)
+        except ValueError:
+            QMessageBox.critical(self, "Sai định dạng số", "SL CK, Ø, L (mm), SL 1 CK và Tọa độ X/Y phải là số hợp lệ.")
+            return
 
-        tk.Label(frm, text="Ghi chú:", font=("Segoe UI", 9)).grid(row=6, column=0, sticky="w", pady=4)
-        ttk.Entry(frm, textvariable=v_note).grid(row=6, column=1, columnspan=3, sticky="we", padx=(6, 0), pady=4)
-
-        # Mini preview canvas trong dialog
-        mini_cv = tk.Canvas(frm, width=480, height=74, bg="#FFFFFF", highlightthickness=1, highlightbackground="#CBD5E1")
-        mini_cv.grid(row=7, column=0, columnspan=4, sticky="we", pady=(8, 8))
-
-        def _update_mini(_e=None):
-            d_parsed = parse_dims_string(v_dims.get(), fallback_L=int(v_L.get() or 0) if v_L.get().isdigit() else 0)
-            st_now = v_stype.get() or "straight"
-            calc_l = calc_length_from_dims(st_now, d_parsed, 0)
-            if calc_l > 0 and _e is not None:
-                v_L.set(str(calc_l))
-            draw_rebar_shape_on_canvas(mini_cv, st_now, d_parsed)
-
-        dims_ent.bind("<KeyRelease>", _update_mini)
-        st_cb.bind("<<ComboboxSelected>>", _update_mini)
-        win.after(60, _update_mini)
-
-        def _save_item():
-            try:
-                sl_v = max(1, int(v_sl.get().strip()))
-                dia_v = int(v_dia.get().strip())
-                L_v = int(v_L.get().strip().replace(",", ""))
-                cnt_v = max(1, int(v_cnt.get().strip()))
-                xv = float(v_x.get().strip() or 0.0)
-                yv = float(v_y.get().strip() or 0.0)
-            except ValueError:
-                messagebox.showerror("Sai định dạng số", "SL CK, Ø, L (mm), SL 1 CK và Tọa độ X/Y phải là số hợp lệ.", parent=win)
-                return
-
-            ck_name = v_ck.get().strip() or "CK1 (SL=1)"
-            nhom_v = v_nhom.get().strip() or ck_name.split("(")[0].strip()
-            st_v = v_stype.get().strip() or "straight"
-            dims_d = parse_dims_string(v_dims.get(), fallback_L=L_v)
-            if not dims_d:
-                dims_d = {"F": L_v}
-            item_obj = {
-                "sh": v_sh.get().strip() or "1",
-                "dia": dia_v,
-                "L": L_v,
-                "cnt_per_ck": cnt_v,
-                "stype": st_v,
-                "dims": dims_d,
-                "vmap": {"E": "bottom", "G": "top"} if st_v == "stirrup" else {"F": "top"},
-                "note": v_note.get().strip(),
-                "x": xv,
-                "y": yv,
-            }
-
-            if is_edit:
-                c_idx, i_idx = edit_ref
-                comp_ref = self._all_cad_components[c_idx]
-                comp_ref["disp_name"] = ck_name
-                comp_ref["beam_code"] = nhom_v
-                comp_ref["sl"] = sl_v
-                comp_ref["items"][i_idx] = item_obj
-                self.log(f"[Sửa dòng] Đã cập nhật {nhom_v} | SH={item_obj['sh']} Ø{dia_v} L={L_v:,}.")
+        ck_name = self.e_ck.text().strip() or "CK1 (SL=1)"
+        nhom_v = self.e_nhom.text().strip() or ck_name.split("(")[0].strip()
+        st_v = self.c_stype.currentText().strip() or "straight"
+        dims_d = parse_dims_string(self.e_dims.text(), fallback_L=L_v) or {"F": L_v}
+        item_obj = {
+            "sh": self.e_sh.text().strip() or "1",
+            "dia": dia_v,
+            "L": L_v,
+            "cnt_per_ck": cnt_v,
+            "stype": st_v,
+            "dims": dims_d,
+            "vmap": {"E": "bottom", "G": "top"} if st_v == "stirrup" else {"F": "top"},
+            "note": self.e_note.text().strip(),
+            "x": xv,
+            "y": yv,
+        }
+        if self.is_edit:
+            c_idx, i_idx = self.edit_ref
+            comp_ref = self.parent_app._all_cad_components[c_idx]
+            comp_ref["disp_name"] = ck_name
+            comp_ref["beam_code"] = nhom_v
+            comp_ref["sl"] = sl_v
+            comp_ref["items"][i_idx] = item_obj
+            self.parent_app.log(f"[Sửa dòng] Đã cập nhật {nhom_v} | SH={item_obj['sh']} Ø{dia_v} L={L_v:,}.")
+        else:
+            target_c = next((c for c in self.parent_app._all_cad_components if c.get("disp_name") == ck_name), None)
+            if target_c is not None:
+                target_c["sl"] = sl_v
+                target_c["items"].append(item_obj)
             else:
-                target_c = next((c for c in self._all_cad_components if c.get("disp_name") == ck_name), None)
-                if target_c is not None:
-                    target_c["sl"] = sl_v
-                    target_c["items"].append(item_obj)
-                else:
-                    self._all_cad_components.append({
-                        "disp_name": ck_name,
-                        "beam_code": nhom_v,
-                        "sl": sl_v,
-                        "items": [item_obj],
-                    })
-                self.log(f"[Thêm dòng] Đã thêm {nhom_v} | SH={item_obj['sh']} Ø{dia_v} L={L_v:,}.")
+                self.parent_app._all_cad_components.append({"disp_name": ck_name, "beam_code": nhom_v, "sl": sl_v, "items": [item_obj]})
+            self.parent_app.log(f"[Thêm dòng] Đã thêm {nhom_v} | SH={item_obj['sh']} Ø{dia_v} L={L_v:,}.")
+        self.accept()
 
-            self._update_dia_combobox()
-            self.refresh_cad_check_views()
-            win.destroy()
 
-        b_row = tk.Frame(frm)
-        b_row.grid(row=8, column=0, columnspan=4, sticky="e", pady=(4, 0))
-        tk.Button(
-            b_row, text="💾 Lưu thay đổi", font=("Segoe UI", 9, "bold"),
-            bg="#15803D", fg="white", padx=14, pady=5, relief="flat", cursor="hand2",
-            command=_save_item,
-        ).pack(side="left", padx=(0, 6))
-        tk.Button(
-            b_row, text="Hủy (Esc)", font=("Segoe UI", 9),
-            bg="#E2E8F0", fg="#0F172A", padx=12, pady=5, relief="flat", cursor="hand2",
-            command=win.destroy,
-        ).pack(side="left")
-        win.bind("<Escape>", lambda _e: win.destroy())
-        win.bind("<Control-s>", lambda _e: (_save_item(), "break")[1])
-        win.bind("<Control-S>", lambda _e: (_save_item(), "break")[1])
+class AIConfigDialog(QDialog):
+    def __init__(self, parent_app):
+        super().__init__(parent_app)
+        self.papp = parent_app
+        self.setWindowTitle("Cài đặt AI Online — Gemini API (Hỗ trợ xoay vòng nhiều Key)")
+        self.setFixedSize(640, 390)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 14, 18, 14)
+        lay.setSpacing(8)
+        info = QLabel("Nhập Gemini API Key (lấy tại aistudio.google.com → Get API key).\nKey chỉ lưu cục bộ trong ai_config.json. Thêm Key dự phòng để tự xoay vòng khi gặp 429.")
+        info.setStyleSheet("color: #334155;")
+        lay.addWidget(info)
+
+        g = QGridLayout()
+        g.addWidget(QLabel("Gemini API Key:"), 0, 0)
+        self.e_key = QLineEdit(parent_app.api_key_val)
+        self.e_key.setEchoMode(QLineEdit.Password)
+        g.addWidget(self.e_key, 0, 1, 1, 2)
+        chk_show = QCheckBox("Hiện")
+        chk_show.stateChanged.connect(lambda s: self.e_key.setEchoMode(QLineEdit.Normal if chk_show.isChecked() else QLineEdit.Password))
+        g.addWidget(chk_show, 0, 3)
+
+        g.addWidget(QLabel("Key dự phòng\n(mỗi dòng 1 key):"), 1, 0)
+        self.t_backup = QTextEdit()
+        self.t_backup.setFixedHeight(65)
+        extra = [k for k in parent_app.api_keys_list if k != parent_app.api_key_val.strip()]
+        if extra:
+            self.t_backup.setPlainText("\n".join(extra))
+        g.addWidget(self.t_backup, 1, 1, 1, 3)
+
+        g.addWidget(QLabel("Model AI:"), 2, 0)
+        self.c_model = QComboBox()
+        self.c_model.setEditable(True)
+        mdl_list = list(parent_app.models_cache or DEFAULT_GEMINI_MODELS)
+        if parent_app.ai_model_val and parent_app.ai_model_val not in mdl_list:
+            mdl_list.insert(0, parent_app.ai_model_val)
+        self.c_model.addItems(mdl_list)
+        self.c_model.setCurrentText(parent_app.ai_model_val or "gemini-3.0-flash")
+        g.addWidget(self.c_model, 2, 1)
+
+        self.c_lvl = QComboBox(); self.c_lvl.addItems(["low", "medium", "high"])
+        self.c_lvl.setCurrentText(parent_app.thinking_level_val or "high")
+        g.addWidget(self.c_lvl, 2, 2)
+
+        b_fetch = QPushButton("🔄 Tải DS Model"); b_fetch.setObjectName("TopDarkBtn"); b_fetch.clicked.connect(self._on_fetch)
+        g.addWidget(b_fetch, 2, 3)
+        lay.addLayout(g)
+
+        btns = QHBoxLayout()
+        b_auto = QPushButton("✨ Tự tìm Model rảnh"); b_auto.setObjectName("PurpleBtn"); b_auto.clicked.connect(self._on_auto)
+        b_test = QPushButton("🔌 Test kết nối"); b_test.setObjectName("TealBtn"); b_test.clicked.connect(self._on_test)
+        b_save = QPushButton("💾 Lưu & Bật AI Online"); b_save.setObjectName("BlueBtn"); b_save.clicked.connect(self._on_save)
+        btns.addWidget(b_auto); btns.addWidget(b_test); btns.addWidget(b_save)
+        lay.addLayout(btns)
+
+        self.lbl_st = QLabel("Mẹo: Nhập thêm 1-2 Key dự phòng để tự xoay vòng khi chạm hạn mức 429.")
+        self.lbl_st.setWordWrap(True)
+        lay.addWidget(self.lbl_st)
+
+    def _keys(self):
+        return _normalize_key_list(self.e_key.text().strip(), self.t_backup.toPlainText().strip())
+
+    def _on_fetch(self):
+        ks = self._keys()
+        if not ks:
+            self.lbl_st.setText("Vui lòng nhập ít nhất 1 Gemini API Key.")
+            return
+        self.lbl_st.setText("Đang tải danh sách model...")
+        QApplication.processEvents()
+        try:
+            live = fetch_available_gemini_models(ks[0], timeout=25)
+            if live:
+                self.papp.models_cache = list(live)
+                self.c_model.clear(); self.c_model.addItems(live)
+                self.lbl_st.setText(f"Đã tải {len(live)} model khả dụng! Gợi ý: {live[0]}")
+        except Exception as exc:
+            self.lbl_st.setText(f"Lỗi: {exc}")
+
+    def _on_auto(self):
+        ks = self._keys()
+        if not ks:
+            self.lbl_st.setText("Vui lòng nhập Gemini API Key.")
+            return
+        self.lbl_st.setText("Đang tự tìm model rảnh...")
+        QApplication.processEvents()
+        try:
+            cands = [self.c_model.itemText(i) for i in range(self.c_model.count())]
+            best_m, live, info = find_free_working_gemini_model(ks[0], candidate_models=cands, backup_keys=ks[1:])
+            if live:
+                self.papp.models_cache = list(live)
+                self.c_model.clear(); self.c_model.addItems(live)
+            self.c_model.setCurrentText(best_m)
+            self.lbl_st.setText(f"Tìm thấy model rảnh: {best_m} — {info}")
+        except Exception as exc:
+            self.lbl_st.setText(f"Lỗi: {exc}")
+
+    def _on_test(self):
+        ks = self._keys()
+        m = self.c_model.currentText().strip()
+        if not ks or not m:
+            self.lbl_st.setText("Nhập API Key và Model trước.")
+            return
+        try:
+            ans = test_gemini_api_key(ks[0], model=m, backup_keys=ks[1:])
+            self.lbl_st.setText(f"Kết nối THÀNH CÔNG ({m})! Phản hồi: {ans}")
+        except Exception as exc:
+            self.lbl_st.setText(f"Lỗi kết nối: {exc}")
+
+    def _on_save(self):
+        ks = self._keys()
+        m = self.c_model.currentText().strip() or "gemini-3.0-flash"
+        l = self.c_lvl.currentText().strip() or "high"
+        self.papp.api_keys_list = ks
+        self.papp.api_key_val = ks[0] if ks else ""
+        self.papp.ai_model_val = m
+        self.papp.thinking_level_val = l
+        if ks:
+            self.papp.rb_online.setChecked(True)
+        self.papp._save_current_ai_prefs()
+        self.papp._refresh_ai_status_badge()
+        self.papp.log(f"[Phiên AI] Đã lưu & bật AI Online | Model={m} | Mức={l} | Số Key={len(ks)}")
+        self.accept()
+
+
+class AIReportDialog(QDialog):
+    def __init__(self, parent_app, report_text, model_name, fixes=None, row_lookup=None):
+        super().__init__(parent_app)
+        self.papp = parent_app
+        self.fixes = fixes or []
+        self.row_lookup = row_lookup or {}
+        self.setWindowTitle(f"Báo cáo AI Soát lỗi bảng ({model_name})")
+        self.resize(820, 580)
+        lay = QVBoxLayout(self)
+
+        txt = QTextEdit(); txt.setReadOnly(True); txt.setPlainText(report_text or "Không có phản hồi.")
+        lay.addWidget(txt, 3)
+
+        if self.fixes:
+            lay.addWidget(QLabel(f"✨ Gợi ý chỉnh sửa tự động từ AI ({len(self.fixes)} mục):"))
+            self.fx_tbl = QTableWidget(len(self.fixes), 6)
+            self.fx_tbl.setHorizontalHeaderLabels(["Chọn", "Mã dòng", "Hành động", "Trường", "Giá trị mới", "Lý do"])
+            self.fx_tbl.horizontalHeader().setSectionResizeMode(5, QHeaderView.Stretch)
+            for idx, fx in enumerate(self.fixes):
+                chk = QTableWidgetItem(""); chk.setCheckState(Qt.Checked)
+                self.fx_tbl.setItem(idx, 0, chk)
+                self.fx_tbl.setItem(idx, 1, QTableWidgetItem(str(fx.get("row_id", ""))))
+                self.fx_tbl.setItem(idx, 2, QTableWidgetItem(str(fx.get("action", ""))))
+                self.fx_tbl.setItem(idx, 3, QTableWidgetItem(str(fx.get("field", "-"))))
+                self.fx_tbl.setItem(idx, 4, QTableWidgetItem(str(fx.get("new_value", "-"))))
+                self.fx_tbl.setItem(idx, 5, QTableWidgetItem(str(fx.get("reason", ""))))
+            lay.addWidget(self.fx_tbl, 2)
+
+            bot = QHBoxLayout(); bot.addStretch()
+            b_app = QPushButton("✅ Áp dụng gợi ý đã chọn lên bảng"); b_app.setObjectName("ExcelBtn"); b_app.clicked.connect(self._apply)
+            b_cls = QPushButton("Đóng"); b_cls.clicked.connect(self.accept)
+            bot.addWidget(b_app); bot.addWidget(b_cls)
+            lay.addLayout(bot)
+
+    def _apply(self):
+        chosen = [self.fixes[r] for r in range(len(self.fixes)) if self.fx_tbl.item(r, 0).checkState() == Qt.Checked]
+        if not chosen:
+            QMessageBox.information(self, "Chưa chọn", "Hãy tích ít nhất 1 gợi ý.")
+            return
+        cnt = self.papp._apply_ai_fixes(chosen, self.row_lookup)
+        QMessageBox.information(self, "Đã áp dụng", f"Đã áp dụng {cnt} chỉnh sửa từ AI lên bảng!")
+        self.accept()
+
+
+class UpdateDialog(QDialog):
+    sig_info = Signal(dict)
+    sig_err = Signal(str)
+
+    def __init__(self, parent_app):
+        super().__init__(parent_app)
+        self.papp = parent_app
+        cfg = load_update_config()
+        self.setWindowTitle(f"Tự động cập nhật từ GitHub — Phiên bản v{APP_VERSION}")
+        self.setFixedSize(650, 420)
+        self.state_info = parent_app._pending_update_info
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.addWidget(QLabel(f"Phiên bản hiện tại: v{APP_VERSION} | Cấu hình kho GitHub để tự động cập nhật:"))
+
+        g = QGridLayout()
+        g.addWidget(QLabel("Kho GitHub (user/repo):"), 0, 0)
+        self.e_repo = QLineEdit(cfg.get("github_repo", ""))
+        g.addWidget(self.e_repo, 0, 1, 1, 3)
+
+        g.addWidget(QLabel("Nhánh (Branch):"), 1, 0)
+        self.e_branch = QLineEdit(cfg.get("github_branch", "main"))
+        g.addWidget(self.e_branch, 1, 1)
+        g.addWidget(QLabel("Đường dẫn file:"), 1, 2)
+        self.e_file = QLineEdit(cfg.get("github_file", "app_thong_ke_thep.py"))
+        g.addWidget(self.e_file, 1, 3)
+
+        g.addWidget(QLabel("GitHub Token (Private):"), 2, 0)
+        self.e_tok = QLineEdit(cfg.get("github_token", "")); self.e_tok.setEchoMode(QLineEdit.Password)
+        g.addWidget(self.e_tok, 2, 1, 1, 2)
+        chk_t = QCheckBox("Hiện"); chk_t.stateChanged.connect(lambda: self.e_tok.setEchoMode(QLineEdit.Normal if chk_t.isChecked() else QLineEdit.Password))
+        g.addWidget(chk_t, 2, 3)
+        lay.addLayout(g)
+
+        self.chk_auto = QCheckBox("Tự động kiểm tra bản cập nhật mới mỗi khi mở App")
+        self.chk_auto.setChecked(bool(cfg.get("auto_check_update", True)))
+        lay.addWidget(self.chk_auto)
+
+        self.info_box = QTextEdit(); self.info_box.setReadOnly(True); self.info_box.setFixedHeight(110)
+        self.info_box.setPlainText(f"Kho hiện tại: {cfg.get('github_repo') or '(chưa nhập)'} | Nhánh: {cfg.get('github_branch', 'main')}")
+        lay.addWidget(self.info_box)
+
+        row_b = QHBoxLayout()
+        self.b_chk = QPushButton("🔍 Kiểm tra ngay"); self.b_chk.setObjectName("BlueBtn"); self.b_chk.clicked.connect(self._on_check)
+        self.b_app = QPushButton("⬇ Cập nhật & Khởi động lại"); self.b_app.setObjectName("ExcelBtn"); self.b_app.clicked.connect(self._on_apply)
+        b_save = QPushButton("💾 Lưu cấu hình"); b_save.clicked.connect(self._on_save)
+        b_rb = QPushButton("↩ Bản cũ (.bak)"); b_rb.clicked.connect(self._on_rollback)
+        row_b.addWidget(self.b_chk); row_b.addWidget(self.b_app); row_b.addWidget(b_save); row_b.addWidget(b_rb)
+        lay.addLayout(row_b)
+
+        self.sig_info.connect(self._show_info)
+        self.sig_err.connect(lambda e: (self.b_chk.setEnabled(True), self.info_box.setPlainText(f"❌ Lỗi: {e}")))
+
+    def _cur_cfg(self):
+        return {
+            "github_repo": normalize_github_repo(self.e_repo.text()),
+            "github_branch": self.e_branch.text().strip() or "main",
+            "github_file": self.e_file.text().strip().lstrip("/") or "app_thong_ke_thep.py",
+            "github_token": self.e_tok.text().strip(),
+            "auto_check_update": self.chk_auto.isChecked(),
+        }
+
+    def _on_save(self):
+        c = self._cur_cfg()
+        self.e_repo.setText(c["github_repo"])
+        save_update_config(c)
+        self.papp.update_cfg = c
+        self.info_box.setPlainText(f"Đã lưu cấu hình Auto-Update: {c['github_repo']} ({c['github_branch']})")
+
+    def _on_check(self):
+        c = self._cur_cfg()
+        save_update_config(c)
+        self.b_chk.setEnabled(False)
+        self.info_box.setPlainText("Đang kết nối GitHub...")
+
+        def _w():
+            try:
+                info = check_github_update(c, timeout=20)
+                self.sig_info.emit(info)
+            except Exception as exc:
+                self.sig_err.emit(str(exc))
+
+        threading.Thread(target=_w, daemon=True).start()
+
+    def _show_info(self, info):
+        self.b_chk.setEnabled(True)
+        self.state_info = info
+        if info.get("has_update"):
+            self.info_box.setPlainText(f"✨ CÓ BẢN MỚI v{info['remote_version']} (hiện tại v{APP_VERSION})!\n{info.get('changelog', '')}")
+        else:
+            self.info_box.setPlainText(f"✓ Bạn đang dùng bản mới nhất (v{APP_VERSION} | GitHub: v{info['remote_version']}).")
+
+    def _on_apply(self):
+        c = self._cur_cfg()
+        save_update_config(c)
+        info = self.state_info or {
+            "current_version": APP_VERSION,
+            "remote_version": "mới nhất",
+            "download_url": f"https://raw.githubusercontent.com/{c['github_repo']}/{c['github_branch']}/{c['github_file']}",
+            "exe_url": "",
+            "prefetched_code": None,
+        }
+        self.accept()
+        self.papp._run_apply_update(info, c)
+
+    def _on_rollback(self):
+        if QMessageBox.question(self, "Khôi phục", "Quay lại bản sao lưu (.bak) gần nhất?") != QMessageBox.Yes:
+            return
+        try:
+            tp = rollback_previous_version()
+            QMessageBox.information(self, "Đã khôi phục", "Khôi phục thành công! App sẽ khởi động lại.")
+            self.accept()
+            self.papp._restart_app_after_update("py", tp)
+        except Exception as exc:
+            QMessageBox.critical(self, "Lỗi", str(exc))
+
+
+class RevCompareDialog(QDialog):
+    def __init__(self, parent_app):
+        super().__init__(parent_app)
+        self.papp = parent_app
+        self.setWindowTitle("So sánh 2 phiên bản bản vẽ (Rev cũ vs Rev mới)")
+        self.resize(940, 560)
+        self.old_comps = None
+        self.new_comps = None
+
+        lay = QVBoxLayout(self)
+        g = QGridLayout()
+        self.e_old = QLineEdit()
+        self.e_new = QLineEdit("[Bảng đang mở trên App]" if parent_app._all_cad_components else "")
+        b_old = QPushButton("Chọn Rev cũ..."); b_old.clicked.connect(lambda: self._pick(self.e_old))
+        b_new = QPushButton("Chọn Rev mới..."); b_new.clicked.connect(lambda: self._pick(self.e_new))
+        b_cur = QPushButton("Dùng bảng hiện tại"); b_cur.clicked.connect(lambda: self.e_new.setText("[Bảng đang mở trên App]"))
+
+        g.addWidget(QLabel("Bản cũ (Rev 1):"), 0, 0); g.addWidget(self.e_old, 0, 1); g.addWidget(b_old, 0, 2)
+        g.addWidget(QLabel("Bản mới (Rev 2):"), 1, 0); g.addWidget(self.e_new, 1, 1)
+        nb_w = QWidget(); nbl = QHBoxLayout(nb_w); nbl.setContentsMargins(0, 0, 0, 0)
+        nbl.addWidget(b_new); nbl.addWidget(b_cur)
+        g.addWidget(nb_w, 1, 2)
+        lay.addLayout(g)
+
+        act = QHBoxLayout()
+        self.lbl_sum = QLabel("Chọn Rev cũ & Rev mới rồi bấm '⚖ Chạy so sánh'.")
+        self.lbl_sum.setStyleSheet("font-weight: 700; color: #1B365D;")
+        b_run = QPushButton("⚖ Chạy so sánh"); b_run.setObjectName("PrimaryBtn"); b_run.clicked.connect(self._run)
+        b_exp = QPushButton("📊 Xuất Excel So sánh"); b_exp.setObjectName("ExcelBtn"); b_exp.clicked.connect(self._export)
+        act.addWidget(self.lbl_sum); act.addStretch(); act.addWidget(b_run); act.addWidget(b_exp)
+        lay.addLayout(act)
+
+        tabs = QTabWidget()
+        self.t_ck = QTableWidget(0, 9)
+        self.t_ck.setHorizontalHeaderLabels(["Cấu kiện", "Thanh cũ", "Thanh mới", "Δ Thanh", "KL cũ (kg)", "KL mới (kg)", "Δ KL (kg)", "% Đổi", "Trạng thái"])
+        self.t_ck.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.t_dia = QTableWidget(0, 9)
+        self.t_dia.setHorizontalHeaderLabels(["Ø (mm)", "Thanh cũ", "Thanh mới", "Δ Thanh", "Dài cũ (m)", "Dài mới (m)", "KL cũ (kg)", "KL mới (kg)", "Δ KL (kg)"])
+        tabs.addTab(self.t_ck, "📋 Chênh lệch theo Cấu kiện")
+        tabs.addTab(self.t_dia, "📊 Chênh lệch theo Đường kính Ø")
+        lay.addWidget(tabs, 1)
+
+    def _pick(self, edit):
+        p, _ = QFileDialog.getOpenFileName(self, "Chọn file", "", "CAD / JSON / Excel (*.dxf *.dwg *.json *.xlsx)")
+        if p:
+            edit.setText(p)
+
+    def _run(self):
+        p_old = self.e_old.text().strip()
+        p_new = self.e_new.text().strip()
+        if not p_old or not os.path.exists(p_old):
+            QMessageBox.warning(self, "Thiếu Rev cũ", "Vui lòng chọn file Rev cũ hợp lệ.")
+            return
+        try:
+            self.old_comps = self.papp._load_any_source_components(p_old)
+            if p_new == "[Bảng đang mở trên App]":
+                if not self.papp._all_cad_components:
+                    raise ValueError("Bảng hiện tại trên app đang trống.")
+                self.new_comps = self.papp._all_cad_components
+            elif p_new and os.path.exists(p_new):
+                self.new_comps = self.papp._load_any_source_components(p_new)
+            else:
+                raise ValueError("Vui lòng chọn file Rev mới hợp lệ.")
+
+            ck_rows, dia_rows = compare_rebar_revisions(self.old_comps, self.new_comps)
+            self.t_ck.setRowCount(len(ck_rows))
+            for r, row in enumerate(ck_rows):
+                vals = [row["ck"], f"{row['old_bars']:,}", f"{row['new_bars']:,}", f"{row['diff_bars']:+,}",
+                        f"{row['old_kg']:,.2f}", f"{row['new_kg']:,.2f}", f"{row['diff_kg']:+,.2f}", f"{row['pct']:+.1f}%", row["status"]]
+                for c, v in enumerate(vals):
+                    self.t_ck.setItem(r, c, QTableWidgetItem(v))
+            self.t_dia.setRowCount(len(dia_rows))
+            for r, dr in enumerate(dia_rows):
+                vals = [f"Ø{dr['dia']}", f"{dr['old_bars']:,}", f"{dr['new_bars']:,}", f"{dr['diff_bars']:+,}",
+                        f"{dr['old_m']:,.2f}", f"{dr['new_m']:,.2f}", f"{dr['old_kg']:,.2f}", f"{dr['new_kg']:,.2f}", f"{dr['diff_kg']:+,.2f}"]
+                for c, v in enumerate(vals):
+                    self.t_dia.setItem(r, c, QTableWidgetItem(v))
+
+            tot_o = sum(r["old_kg"] for r in ck_rows)
+            tot_n = sum(r["new_kg"] for r in ck_rows)
+            diff = tot_n - tot_o
+            self.lbl_sum.setText(f"Tổng KL cũ: {tot_o:,.2f} kg | Mới: {tot_n:,.2f} kg | Chênh lệch: {diff:+,.2f} kg")
+        except Exception as exc:
+            QMessageBox.critical(self, "Lỗi so sánh Rev", str(exc))
+
+    def _export(self):
+        if not self.old_comps or not self.new_comps:
+            self._run()
+        if not self.old_comps or not self.new_comps:
+            return
+        out_p, _ = QFileDialog.getSaveFileName(self, "Lưu Báo cáo So sánh Rev", "Bao_Cao_So_Sanh_Rev.xlsx", "Excel (*.xlsx)")
+        if out_p:
+            export_rev_comparison_xlsx(self.old_comps, self.new_comps, self.e_old.text(), self.e_new.text(), out_p)
+            self.papp.log(f"[So sánh Rev] Đã xuất: {out_p}")
+            QMessageBox.information(self, "Hoàn tất", f"Đã xuất báo cáo so sánh Rev:\n{out_p}")
+
+
+class RebarApp(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle(f"App Thống Kê Cốt Thép CAD PRO v{APP_VERSION} — PySide6 + Auto-Update GitHub + 83 Hình KATA")
+        self.resize(1340, 840)
+        self.setMinimumSize(1080, 700)
+        self.setAcceptDrops(True)
+
+        self.ai_cfg = load_ai_config()
+        self.api_keys_list = list(self.ai_cfg.get("api_keys") or [])
+        self.api_key_val = self.api_keys_list[0] if self.api_keys_list else self.ai_cfg.get("api_key", "")
+        self.ai_model_val = self.ai_cfg.get("model", "gemini-3.0-flash")
+        self.thinking_level_val = self.ai_cfg.get("thinking_level", "high")
+        self.models_cache = list(self.ai_cfg.get("models_cache") or DEFAULT_GEMINI_MODELS)
+
+        self._all_cad_components = []
+        self._filtered_cad_components = []
+        self._row_index_map = []
+        self._warnings_map = {}
+        self._shape_icon_cache = {}
+        self.update_cfg = load_update_config()
+        self._pending_update_info = None
+        self._det_sort_state = {"col": None, "rev": False}
+        self._sum_sort_state = {"col": None, "rev": False}
+
+        self.signals = AppSignals()
+        self.signals.log.connect(self._append_log_line)
+        self.signals.cad_loaded.connect(self._on_cad_loaded)
+        self.signals.cad_error.connect(lambda e: QMessageBox.critical(self, "Lỗi đọc CAD", e))
+        self.signals.export_done.connect(self._on_export_done)
+        self.signals.export_error.connect(self._on_export_error)
+        self.signals.ai_report.connect(lambda r, m, f, rl: AIReportDialog(self, r, m, f, rl).exec())
+        self.signals.ai_error.connect(lambda e: QMessageBox.critical(self, "Lỗi AI Online", e))
+        self.signals.ai_finished.connect(self._on_ai_finished)
+        self.signals.update_found.connect(self._on_startup_update_found)
+        self.signals.update_applied.connect(self._on_update_applied)
+        self.signals.update_error.connect(lambda e: QMessageBox.critical(self, "Lỗi cập nhật", e))
+
+        root = QWidget()
+        root.setObjectName("MainBg")
+        self.setCentralWidget(root)
+        main_lay = QVBoxLayout(root)
+        main_lay.setContentsMargins(0, 0, 0, 0)
+        main_lay.setSpacing(0)
+
+        main_lay.addWidget(self._build_top_bar())
+
+        body = QWidget()
+        b_lay = QVBoxLayout(body)
+        b_lay.setContentsMargins(12, 8, 12, 8)
+        b_lay.setSpacing(6)
+        b_lay.addWidget(self._build_file_row())
+        b_lay.addWidget(self._build_filter_and_edit_rows())
+        b_lay.addWidget(self._build_main_workspace(), 1)
+        b_lay.addWidget(self._build_action_bar())
+        b_lay.addWidget(self._build_log_drawer())
+        main_lay.addWidget(body, 1)
+
+        self.setStyleSheet(PYSIDE_QSS)
+        self._refresh_ai_status_badge()
+        self._bind_shortcuts()
+        QTimer.singleShot(2500, self._startup_auto_check_update)
+
+    # ---- Drag & Drop CAD ----
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            for u in event.mimeData().urls():
+                if u.toLocalFile().lower().endswith((".dxf", ".dwg")):
+                    event.acceptProposedAction()
+                    return
+
+    def dropEvent(self, event):
+        paths = [u.toLocalFile() for u in event.mimeData().urls() if u.toLocalFile().lower().endswith((".dxf", ".dwg"))]
+        if paths:
+            self.dxf_edit.setText(" ; ".join(paths))
+            base_dir = os.path.dirname(paths[0])
+            stem = os.path.splitext(os.path.basename(paths[0]))[0]
+            self.out_edit.setText(os.path.join(base_dir, f"Thong_ke_thep_{stem}.xlsx" if len(paths) == 1 else "Thong_ke_thep_Tong_Hop_Da_File.xlsx"))
+            self.load_cad_check_data(silent=True)
+
+    # ---- UI Builders ----
+    def _build_top_bar(self):
+        top = QFrame()
+        top.setObjectName("TopBar")
+        lay = QHBoxLayout(top)
+        lay.setContentsMargins(12, 6, 12, 6)
+        lay.setSpacing(8)
+
+        lbl = QLabel("Chế độ đọc CAD:")
+        lbl.setStyleSheet("font-weight: 700; color: #E2E8F0;")
+        lay.addWidget(lbl)
+
+        self.mode_grp = QButtonGroup(self)
+        self.rb_online = QRadioButton("🌐 AI Online (Gemini)")
+        self.rb_online.setStyleSheet("color: #38BDF8; font-weight: 700;")
+        self.rb_offline = QRadioButton("💻 Offline CAD (Không cần mạng)")
+        self.rb_offline.setStyleSheet("color: #CBD5E1; font-weight: 700;")
+        self.mode_grp.addButton(self.rb_online)
+        self.mode_grp.addButton(self.rb_offline)
+        if self.ai_cfg.get("mode", "offline") == "online":
+            self.rb_online.setChecked(True)
+        else:
+            self.rb_offline.setChecked(True)
+        self.rb_online.toggled.connect(self._on_mode_changed)
+        lay.addWidget(self.rb_online)
+        lay.addWidget(self.rb_offline)
+
+        lay.addWidget(QLabel("Lệnh phụ:"))
+        self.extra_prompt_edit = QLineEdit(self.ai_cfg.get("extra_prompt", "Kiểm tra thật kỹ nhé"))
+        self.extra_prompt_edit.setFixedWidth(160)
+        lay.addWidget(self.extra_prompt_edit)
+
+        self.fast_mode_chk = QCheckBox("⚡ Bóc nhanh")
+        self.fast_mode_chk.setChecked(bool(self.ai_cfg.get("fast_mode", True)))
+        self.fast_mode_chk.setStyleSheet("color: #FACC15; font-weight: 700;")
+        self.fast_mode_chk.stateChanged.connect(self._save_current_ai_prefs)
+        lay.addWidget(self.fast_mode_chk)
+
+        lay.addStretch()
+        self.ai_status_lbl = QLabel()
+        self.ai_status_lbl.setStyleSheet("font-weight: 700;")
+        lay.addWidget(self.ai_status_lbl)
+
+        self.ai_audit_btn = QPushButton("🤖 AI Soát lỗi")
+        self.ai_audit_btn.setObjectName("PurpleBtn")
+        self.ai_audit_btn.clicked.connect(self.online_key_action)
+
+        b_cfg = QPushButton("⚙ Phiên AI / Key")
+        b_cfg.setObjectName("TealBtn")
+        b_cfg.clicked.connect(lambda: AIConfigDialog(self).exec())
+
+        b_keys = QPushButton("⌨ Phím tắt (F1)")
+        b_keys.setObjectName("TopDarkBtn")
+        b_keys.clicked.connect(lambda: ShortcutsDialog(self).exec())
+
+        self.update_btn = QPushButton(f"🔄 Cập nhật (v{APP_VERSION})")
+        self.update_btn.setObjectName("BlueBtn")
+        self.update_btn.clicked.connect(lambda: UpdateDialog(self).exec())
+
+        b_abt = QPushButton("ⓘ Giới thiệu")
+        b_abt.setObjectName("TopDarkBtn")
+        b_abt.clicked.connect(lambda: AboutDialog(self, on_update_cb=lambda: UpdateDialog(self).exec()).exec())
+
+        for b in (self.ai_audit_btn, b_cfg, b_keys, self.update_btn, b_abt):
+            lay.addWidget(b)
+        return top
+
+    def _build_file_row(self):
+        card = QFrame()
+        card.setObjectName("Card")
+        lay = QHBoxLayout(card)
+        lay.setContentsMargins(10, 6, 10, 6)
+        lay.setSpacing(6)
+
+        l1 = QLabel("File CAD:"); l1.setStyleSheet("font-weight: 700;")
+        self.dxf_edit = QLineEdit()
+        self.dxf_edit.setPlaceholderText("Chọn hoặc kéo-thả file .DWG / .DXF vào cửa sổ...")
+        b_c1 = QPushButton("📂 Chọn CAD"); b_c1.setObjectName("BlueBtn"); b_c1.clicked.connect(self.browse_dxf)
+        b_c2 = QPushButton("📁 Nhiều file"); b_c2.setObjectName("TealBtn"); b_c2.clicked.connect(self.browse_multi_dxf)
+        b_read = QPushButton("▶ Đọc CAD"); b_read.setObjectName("PrimaryBtn"); b_read.clicked.connect(self.load_cad_check_data)
+
+        l2 = QLabel("File Excel:"); l2.setStyleSheet("font-weight: 700;")
+        self.out_edit = QLineEdit()
+        b_save = QPushButton("Nơi lưu..."); b_save.clicked.connect(self.browse_out)
+        b_open = QPushButton("Mở Excel"); b_open.clicked.connect(self.open_output_file)
+        b_rev = QPushButton("⚖ So sánh Rev"); b_rev.setObjectName("PrimaryBtn"); b_rev.clicked.connect(lambda: RevCompareDialog(self).exec())
+
+        lay.addWidget(l1); lay.addWidget(self.dxf_edit, 3); lay.addWidget(b_c1); lay.addWidget(b_c2); lay.addWidget(b_read)
+        lay.addWidget(l2); lay.addWidget(self.out_edit, 2); lay.addWidget(b_save); lay.addWidget(b_open); lay.addWidget(b_rev)
+        return card
+
+    def _build_filter_and_edit_rows(self):
+        card = QFrame()
+        card.setObjectName("Card")
+        vlay = QVBoxLayout(card)
+        vlay.setContentsMargins(10, 6, 10, 6)
+        vlay.setSpacing(6)
+
+        # Row A: Filter + Cutting params
+        r1 = QHBoxLayout()
+        r1.addWidget(QLabel("Lọc CK/Nhóm:"))
+        self.chk_comp_edit = QLineEdit(); self.chk_comp_edit.setFixedWidth(120)
+        self.chk_comp_edit.textChanged.connect(self.refresh_cad_check_views)
+        r1.addWidget(self.chk_comp_edit)
+
+        r1.addWidget(QLabel("SH:"))
+        self.chk_sh_edit = QLineEdit(); self.chk_sh_edit.setFixedWidth(56)
+        self.chk_sh_edit.textChanged.connect(self.refresh_cad_check_views)
+        r1.addWidget(self.chk_sh_edit)
+
+        r1.addWidget(QLabel("Lọc Ø:"))
+        self.dia_combo = QComboBox(); self.dia_combo.addItem("Tất cả"); self.dia_combo.setFixedWidth(82)
+        self.dia_combo.currentIndexChanged.connect(self.refresh_cad_check_views)
+        r1.addWidget(self.dia_combo)
+
+        self.only_warn_chk = QCheckBox("⚠ Chỉ xem cảnh báo (0)")
+        self.only_warn_chk.setStyleSheet("color: #B45309; font-weight: 700;")
+        self.only_warn_chk.stateChanged.connect(self.refresh_cad_check_views)
+        r1.addWidget(self.only_warn_chk)
+
+        r1.addStretch()
+        r1.addWidget(QLabel("Phôi:"))
+        self.stock_edit = QLineEdit("11700"); self.stock_edit.setFixedWidth(58)
+        self.stock_edit.textChanged.connect(self.refresh_cad_check_views)
+        r1.addWidget(self.stock_edit)
+
+        r1.addWidget(QLabel("Dư:"))
+        self.reuse_edit = QLineEdit("1000"); self.reuse_edit.setFixedWidth(48)
+        r1.addWidget(self.reuse_edit)
+
+        r1.addWidget(QLabel("Nối >phôi:"))
+        self.splice_combo = QComboBox()
+        self.splice_combo.addItems(["Nối 40d", "Nối 30d", "Coupler (0d)", "Bỏ qua"])
+        r1.addWidget(self.splice_combo)
+
+        self.separate_coil_chk = QCheckBox("Tách cuộn ≤Ø8"); self.separate_coil_chk.setChecked(True)
+        self.link_sh_chk = QCheckBox("Gộp SH"); self.link_sh_chk.setChecked(True)
+        r1.addWidget(self.separate_coil_chk)
+        r1.addWidget(self.link_sh_chk)
+        vlay.addLayout(r1)
+
+        # Row B: Edit buttons
+        r2 = QHBoxLayout()
+        hint = QLabel("Mẹo: F1 Phím tắt | Bấm tiêu đề cột để sort (▲/▼) | F2 Sửa | Del Xóa | F3 Zoom CAD | Ctrl+E Xuất Excel")
+        hint.setStyleSheet("font-size: 11px; color: #64748B;")
+        r2.addWidget(hint)
+        r2.addStretch()
+
+        btns = [
+            ("↺ Xóa lọc", "", self.reset_cad_check_filter),
+            ("🎯 Zoom CAD", "AmberBtn", self.zoom_selected_bar_live),
+            ("➕ Thêm", "ExcelBtn", self.add_new_row_dialog),
+            ("📋 Nhân đôi", "TopDarkBtn", self.duplicate_selected_row),
+            ("🔗 Gộp trùng", "PurpleBtn", self.merge_duplicate_rows),
+            ("✏ Sửa dòng", "BlueBtn", self.edit_selected_row_dialog),
+            ("✏ Đổi tên CK", "TealBtn", self.rename_selected_component),
+            ("🔢 Đổi SL CK", "PrimaryBtn", self.change_selected_sl_ck),
+            ("🗑 Xóa dòng", "DangerBtn", self.delete_selected_row),
+            ("✖ Xóa ALL", "DarkDangerBtn", self.clear_all_rows),
+        ]
+        for txt, obj_n, fn in btns:
+            b = QPushButton(txt)
+            if obj_n:
+                b.setObjectName(obj_n)
+            b.clicked.connect(fn)
+            r2.addWidget(b)
+        vlay.addLayout(r2)
+        return card
+
+    def _build_main_workspace(self):
+        splitter = QSplitter(Qt.Horizontal)
+        splitter.setHandleWidth(8)
+
+        # Left: 2 Tabs
+        self.check_nb = QTabWidget()
+
+        # Tab 1: Detail table
+        self.det_cols = [
+            ("nhom", "Nhóm", 65, Qt.AlignCenter),
+            ("caukien", "Cấu kiện", 150, Qt.AlignLeft | Qt.AlignVCenter),
+            ("sh", "SH", 48, Qt.AlignCenter),
+            ("hinhdang", "Hình dáng", 115, Qt.AlignCenter),
+            ("kichthuoc", "Kích thước đoạn", 115, Qt.AlignLeft | Qt.AlignVCenter),
+            ("dia", "Ø", 42, Qt.AlignCenter),
+            ("len_mm", "L (mm)", 65, Qt.AlignRight | Qt.AlignVCenter),
+            ("sl_ck", "SL CK", 48, Qt.AlignCenter),
+            ("sl_1ck", "SL 1 CK", 54, Qt.AlignCenter),
+            ("tong_thanh", "Tổng thanh", 72, Qt.AlignRight | Qt.AlignVCenter),
+            ("tong_dai", "Tổng dài (m)", 80, Qt.AlignRight | Qt.AlignVCenter),
+            ("tong_kl", "Tổng KL (kg)", 82, Qt.AlignRight | Qt.AlignVCenter),
+            ("coord_x", "X", 65, Qt.AlignRight | Qt.AlignVCenter),
+            ("coord_y", "Y", 65, Qt.AlignRight | Qt.AlignVCenter),
+            ("canhbao", "⚠ Cảnh báo", 110, Qt.AlignLeft | Qt.AlignVCenter),
+            ("ghichu", "Vị trí / Ghi chú", 150, Qt.AlignLeft | Qt.AlignVCenter),
+        ]
+        self._det_numeric_cols = {"dia", "len_mm", "sl_ck", "sl_1ck", "tong_thanh", "tong_dai", "tong_kl", "coord_x", "coord_y"}
+        self.preview_table = QTableWidget(0, len(self.det_cols))
+        self.preview_table.setHorizontalHeaderLabels([c[1] for c in self.det_cols])
+        self.preview_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.preview_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.preview_table.setIconSize(QSize(105, 22))
+        self.preview_table.verticalHeader().setDefaultSectionSize(28)
+        self.preview_table.verticalHeader().setVisible(False)
+        for idx, (_, _, wpx, _) in enumerate(self.det_cols):
+            self.preview_table.setColumnWidth(idx, wpx)
+        self.preview_table.horizontalHeader().sectionClicked.connect(self._on_click_sort_detail)
+        self.preview_table.itemSelectionChanged.connect(self._on_tree_select)
+        self.preview_table.cellDoubleClicked.connect(lambda _r, _c: self.edit_selected_row_dialog())
+        self.preview_table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.preview_table.customContextMenuRequested.connect(self._on_table_context_menu)
+        self.check_nb.addTab(self.preview_table, "📋 Bảng Chi Tiết Cốt Thép (Double-click sửa)")
+
+        # Tab 2: Summary table
+        self.sum_cols = [
+            ("nhom", "Nhóm / Tên dầm", 110, Qt.AlignCenter),
+            ("caukien", "Cấu kiện", 260, Qt.AlignLeft | Qt.AlignVCenter),
+            ("dia", "Đường kính Ø (mm)", 120, Qt.AlignCenter),
+            ("so_muc", "Số đầu mục", 90, Qt.AlignCenter),
+            ("tong_thanh", "Tổng thanh", 105, Qt.AlignRight | Qt.AlignVCenter),
+            ("tong_dai", "Tổng chiều dài (m)", 130, Qt.AlignRight | Qt.AlignVCenter),
+            ("tong_kl", "Tổng trọng lượng (kg)", 140, Qt.AlignRight | Qt.AlignVCenter),
+        ]
+        self._sum_numeric_cols = {"dia", "so_muc", "tong_thanh", "tong_dai", "tong_kl"}
+        self.sum_table = QTableWidget(0, len(self.sum_cols))
+        self.sum_table.setHorizontalHeaderLabels([c[1] for c in self.sum_cols])
+        self.sum_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.sum_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.sum_table.verticalHeader().setDefaultSectionSize(26)
+        self.sum_table.verticalHeader().setVisible(False)
+        for idx, (_, _, wpx, _) in enumerate(self.sum_cols):
+            self.sum_table.setColumnWidth(idx, wpx)
+        self.sum_table.horizontalHeader().sectionClicked.connect(self._on_click_sort_summary)
+        self.check_nb.addTab(self.sum_table, "📊 Tổng Hợp Tức Thời (Nhóm / Cấu kiện / Đường kính)")
+
+        # Right Card: 1:1 Shape Preview
+        right_card = QFrame()
+        right_card.setObjectName("Card")
+        right_card.setMinimumWidth(300)
+        r_lay = QVBoxLayout(right_card)
+        r_lay.setContentsMargins(12, 10, 12, 12)
+        r_lay.setSpacing(8)
+
+        rt = QLabel("Xem nhanh Hình Uốn 1:1")
+        rt.setStyleSheet("font-size: 13px; font-weight: 700; color: #1B365D;")
+        r_lay.addWidget(rt)
+
+        img_box = QFrame()
+        img_box.setStyleSheet("background-color: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 8px;")
+        ib_lay = QVBoxLayout(img_box)
+        self.shape_img_lbl = QLabel("Chọn 1 dòng thanh thép để xem hình 1:1")
+        self.shape_img_lbl.setAlignment(Qt.AlignCenter)
+        self.shape_img_lbl.setMinimumHeight(80)
+        ib_lay.addWidget(self.shape_img_lbl)
+        r_lay.addWidget(img_box)
+
+        self.shape_info_lbl = QLabel("Chọn 1 dòng thanh thép trên bảng để xem hình uốn 1:1, kích thước từng đoạn và cảnh báo.")
+        self.shape_info_lbl.setWordWrap(True)
+        self.shape_info_lbl.setStyleSheet("font-size: 12px; color: #0F172A; line-height: 1.4;")
+        r_lay.addWidget(self.shape_info_lbl)
+
+        b_z = QPushButton("🎯 Zoom CAD Live (F3)")
+        b_z.setObjectName("AmberBtn")
+        b_z.clicked.connect(self.zoom_selected_bar_live)
+        r_lay.addWidget(b_z)
+        r_lay.addStretch()
+
+        splitter.addWidget(self.check_nb)
+        splitter.addWidget(right_card)
+        splitter.setSizes([980, 320])
+        return splitter
+
+    def _build_action_bar(self):
+        bar = QFrame()
+        bar.setObjectName("Card")
+        lay = QHBoxLayout(bar)
+        lay.setContentsMargins(10, 6, 10, 6)
+
+        self.chk_summary_lbl = QLabel("Hiển thị: 0/0 dòng | Tổng thanh: 0 | Tổng dài: 0.00 m | Tổng KL: 0.00 kg (0.000 tấn)")
+        self.chk_summary_lbl.setStyleSheet("font-weight: 700; color: #0F172A;")
+        lay.addWidget(self.chk_summary_lbl)
+        lay.addStretch()
+
+        b_ojson = QPushButton("📂 Mở JSON"); b_ojson.clicked.connect(self.load_json_data)
+        b_sjson = QPushButton("💾 Lưu JSON"); b_sjson.clicked.connect(self.save_json_data)
+        b_imp = QPushButton("📥 Nhập Excel"); b_imp.setObjectName("PrimaryBtn"); b_imp.clicked.connect(self.import_excel_action)
+        self.export_filtered_btn = QPushButton("📤 Xuất phần đang lọc"); self.export_filtered_btn.setObjectName("TealBtn")
+        self.export_filtered_btn.clicked.connect(lambda: self.start_export(filtered_only=True))
+        self.run_btn = QPushButton("▶ XUẤT EXCEL (Toàn bộ)"); self.run_btn.setObjectName("ExcelBtn")
+        self.run_btn.clicked.connect(lambda: self.start_export(filtered_only=False))
+
+        for b in (b_ojson, b_sjson, b_imp, self.export_filtered_btn, self.run_btn):
+            lay.addWidget(b)
+        return bar
+
+    def _build_log_drawer(self):
+        wrap = QWidget()
+        v = QVBoxLayout(wrap)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(2)
+
+        hdr = QHBoxLayout()
+        hdr.addWidget(QLabel("Nhật ký xử lý & Kết quả AI:"))
+        hdr.addStretch()
+        self.log_toggle_btn = QPushButton("▼ Thu gọn nhật ký")
+        self.log_toggle_btn.clicked.connect(self._toggle_log)
+        hdr.addWidget(self.log_toggle_btn)
+        v.addLayout(hdr)
+
+        self.log_box = QTextEdit()
+        self.log_box.setReadOnly(True)
+        self.log_box.setFixedHeight(90)
+        self.log_box.setStyleSheet("font-family: Consolas; font-size: 11px; background-color: #FFFFFF; color: #0F172A;")
+        v.addWidget(self.log_box)
+        return wrap
+
+    def _toggle_log(self):
+        vis = not self.log_box.isVisible()
+        self.log_box.setVisible(vis)
+        self.log_toggle_btn.setText("▼ Thu gọn nhật ký" if vis else "▲ Mở nhật ký")
+
+    # ---- Shortcuts ----
+    def _bind_shortcuts(self):
+        pairs = [
+            ("F1", lambda: ShortcutsDialog(self).exec()),
+            ("F2", self.edit_selected_row_dialog),
+            ("F3", self.zoom_selected_bar_live),
+            ("F5", self.load_cad_check_data),
+            ("F9", self.online_key_action),
+            ("Escape", self.reset_cad_check_filter),
+            ("Ctrl+O", self.browse_dxf),
+            ("Ctrl+Shift+O", self.browse_multi_dxf),
+            ("Ctrl+R", self.load_cad_check_data),
+            ("Ctrl+S", self.save_json_data),
+            ("Ctrl+L", self.load_json_data),
+            ("Ctrl+I", self.import_excel_action),
+            ("Ctrl+E", lambda: self.start_export(filtered_only=False)),
+            ("Ctrl+Shift+E", lambda: self.start_export(filtered_only=True)),
+            ("Ctrl+Shift+C", lambda: RevCompareDialog(self).exec()),
+            ("Ctrl+F", lambda: (self.chk_comp_edit.setFocus(), self.chk_comp_edit.selectAll())),
+            ("Ctrl+N", self.add_new_row_dialog),
+            ("Ctrl+Shift+N", self.rename_selected_component),
+            ("Ctrl+Shift+Q", self.change_selected_sl_ck),
+            ("Ctrl+D", self.duplicate_selected_row),
+            ("Ctrl+G", self.merge_duplicate_rows),
+            ("Ctrl+M", self.zoom_selected_bar_live),
+            ("Ctrl+W", lambda: self.only_warn_chk.setChecked(not self.only_warn_chk.isChecked())),
+            ("Ctrl+1", lambda: self.check_nb.setCurrentIndex(0)),
+            ("Ctrl+2", lambda: self.check_nb.setCurrentIndex(1)),
+            ("Ctrl+U", lambda: UpdateDialog(self).exec()),
+        ]
+        for seq, fn in pairs:
+            QShortcut(QKeySequence(seq), self, activated=fn)
+
+        QShortcut(QKeySequence("Delete"), self.preview_table, context=Qt.WidgetShortcut, activated=self.delete_selected_row)
+        QShortcut(QKeySequence("Return"), self.preview_table, context=Qt.WidgetShortcut, activated=self.edit_selected_row_dialog)
+        QShortcut(QKeySequence("Insert"), self.preview_table, context=Qt.WidgetShortcut, activated=self.add_new_row_dialog)
+
+    # ---- Helpers ----
+    def log(self, msg: str):
+        self.signals.log.emit(str(msg))
+
+    def _append_log_line(self, msg: str):
+        self.log_box.append(msg)
+
+    def _get_shape_pixmap(self, stype: str, w=105, h=22) -> QPixmap:
+        key = (stype, w, h)
+        if key not in self._shape_icon_cache:
+            raw_png = render_shape_bytes(stype).getvalue()
+            pm = QPixmap()
+            pm.loadFromData(raw_png, "PNG")
+            self._shape_icon_cache[key] = pm.scaled(w, h, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        return self._shape_icon_cache[key]
+
+    def _get_splice_mode_code(self) -> str:
+        m = self.splice_combo.currentText()
+        if "30d" in m:
+            return "lap_30d"
+        if "Coupler" in m:
+            return "coupler"
+        if "Bỏ qua" in m:
+            return "skip"
+        return "lap_40d"
+
+    def _get_stock_mm_safe(self) -> int:
+        try:
+            v = int(self.stock_edit.text().strip())
+            return v if v > 0 else 11700
+        except Exception:
+            return 11700
+
+    def _save_current_ai_prefs(self):
+        keys_all = _normalize_key_list(self.api_key_val, self.api_keys_list)
+        self.api_keys_list = keys_all
+        self.api_key_val = keys_all[0] if keys_all else ""
+        self.ai_cfg["api_keys"] = keys_all
+        self.ai_cfg["api_key"] = self.api_key_val
+        self.ai_cfg["model"] = self.ai_model_val or "gemini-3.0-flash"
+        self.ai_cfg["thinking_level"] = self.thinking_level_val or "high"
+        self.ai_cfg["models_cache"] = list(self.models_cache or DEFAULT_GEMINI_MODELS)
+        self.ai_cfg["mode"] = "online" if self.rb_online.isChecked() else "offline"
+        self.ai_cfg["fast_mode"] = self.fast_mode_chk.isChecked()
+        self.ai_cfg["extra_prompt"] = self.extra_prompt_edit.text().strip()
+        save_ai_config(self.ai_cfg)
+
+    def _refresh_ai_status_badge(self):
+        is_on = self.rb_online.isChecked()
+        keys_cnt = len(_normalize_key_list(self.api_key_val, self.api_keys_list))
+        mdl = self.ai_model_val or "gemini-3.0-flash"
+        if not is_on:
+            self.ai_status_lbl.setText("• Offline CAD")
+            self.ai_status_lbl.setStyleSheet("color: #CBD5E1; font-weight: 700;")
+        elif keys_cnt > 0:
+            k_tag = f" | {keys_cnt} Key" if keys_cnt > 1 else ""
+            self.ai_status_lbl.setText(f"• Sẵn sàng ({mdl}{k_tag})")
+            self.ai_status_lbl.setStyleSheet("color: #4ADE80; font-weight: 700;")
+        else:
+            self.ai_status_lbl.setText("• Chưa cài API Key")
+            self.ai_status_lbl.setStyleSheet("color: #FBBF24; font-weight: 700;")
+
+    def _on_mode_changed(self):
+        self._refresh_ai_status_badge()
+        self._save_current_ai_prefs()
+
+    # ---- File Actions ----
+    def browse_dxf(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Chọn file bản vẽ AutoCAD", "", "AutoCAD (*.dwg *.dxf);;Tất cả (*.*)")
+        if path:
+            self.dxf_edit.setText(path)
+            base_dir = os.path.dirname(path)
+            stem = os.path.splitext(os.path.basename(path))[0]
+            self.out_edit.setText(os.path.join(base_dir, f"Thong_ke_thep_{stem}.xlsx"))
+            self.load_cad_check_data(silent=True)
+
+    def browse_multi_dxf(self):
+        paths, _ = QFileDialog.getOpenFileNames(self, "Chọn nhiều file bản vẽ AutoCAD", "", "AutoCAD (*.dwg *.dxf);;Tất cả (*.*)")
+        if paths:
+            self.dxf_edit.setText(" ; ".join(paths))
+            self.out_edit.setText(os.path.join(os.path.dirname(paths[0]), "Thong_ke_thep_Tong_Hop_Da_File.xlsx"))
+            self.load_cad_check_data(silent=True)
+
+    def browse_out(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Lưu file Excel thống kê thép", self.out_edit.text() or "Thong_ke_thep.xlsx", "Excel (*.xlsx)")
+        if path:
+            self.out_edit.setText(path)
+
+    def open_output_file(self):
+        out_p = self.out_edit.text().strip()
+        if out_p and os.path.exists(out_p):
+            if sys.platform.startswith("win"):
+                os.startfile(out_p)
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", out_p])
+            else:
+                subprocess.Popen(["xdg-open", out_p])
+        else:
+            QMessageBox.information(self, "Chưa có file", "Chưa tìm thấy file Excel đầu ra. Hãy bấm XUẤT EXCEL trước.")
+
+    # ---- CAD Load & Table Refresh ----
+    def _update_dia_combobox(self):
+        dias = sorted({int(it.get("dia", 0) or 0) for c in self._all_cad_components for it in c.get("items", []) if it.get("dia")})
+        cur = self.dia_combo.currentText()
+        vals = ["Tất cả"] + [f"Ø{d}" for d in dias]
+        self.dia_combo.blockSignals(True)
+        self.dia_combo.clear()
+        self.dia_combo.addItems(vals)
+        self.dia_combo.setCurrentText(cur if cur in vals else "Tất cả")
+        self.dia_combo.blockSignals(False)
+
+    def _filter_cad_components(self):
+        q_c = self.chk_comp_edit.text().strip().upper()
+        q_s = self.chk_sh_edit.text().strip().upper()
+        q_d = self.dia_combo.currentText().strip()
+        want_dia = int(q_d.replace("Ø", "")) if q_d.startswith("Ø") and q_d[1:].isdigit() else None
+        only_warn = self.only_warn_chk.isChecked()
+
+        out = []
+        for comp_idx, comp in enumerate(self._all_cad_components):
+            disp_n = str(comp.get("disp_name", ""))
+            b_code = str(comp.get("beam_code", ""))
+            c_ok = (not q_c) or (q_c in disp_n.upper()) or (q_c in b_code.upper())
+            matched, matched_refs = [], []
+            for item_idx, it in enumerate(comp.get("items", [])):
+                sh_v = str(it.get("sh", "")).strip()
+                dia_v = int(it.get("dia", 0) or 0)
+                s_ok = (not q_s) or (q_s == sh_v.upper()) or (q_s in sh_v.upper())
+                d_ok = (want_dia is None) or (dia_v == want_dia)
+                w_ok = (not only_warn) or ((comp_idx, item_idx) in self._warnings_map)
+                if c_ok and s_ok and d_ok and w_ok:
+                    matched.append(it)
+                    matched_refs.append((comp_idx, item_idx))
+            if matched:
+                cp = dict(comp); cp["items"] = matched; cp["_refs"] = matched_refs
+                out.append(cp)
+        return out
+
+    def refresh_cad_check_views(self):
+        self._warnings_map = detect_rebar_warnings(self._all_cad_components, stock_mm=self._get_stock_mm_safe())
+        warn_cnt = len(self._warnings_map)
+        self.only_warn_chk.setText(f"⚠ Chỉ xem cảnh báo ({warn_cnt})")
+
+        self._filtered_cad_components = self._filter_cad_components()
+        flat = []
+        for comp in self._filtered_cad_components:
+            sl_ck = int(comp.get("sl", 1) or 1)
+            refs = comp.get("_refs", [])
+            for idx_local, it in enumerate(comp.get("items", [])):
+                ref_key = refs[idx_local] if idx_local < len(refs) else None
+                flat.append((comp, sl_ck, it, ref_key))
+
+        # Apply active sort if set
+        if self._det_sort_state.get("col"):
+            cid = self._det_sort_state["col"]
+            rev = bool(self._det_sort_state.get("rev", False))
+            is_num = cid in self._det_numeric_cols
+            flat.sort(key=lambda tup: _tree_sort_key(self._cell_val_for_sort(*tup, cid), is_numeric=is_num), reverse=rev)
+
+        self.preview_table.setRowCount(len(flat))
+        self._row_index_map = [None] * len(flat)
+        tot_bars, tot_m, tot_kg = 0, 0.0, 0.0
+        grouped_sum = defaultdict(lambda: {"nhom": "", "count": 0, "bars": 0, "m": 0.0, "kg": 0.0})
+
+        for r_idx, (comp, sl_ck, it, ref_key) in enumerate(flat):
+            self._row_index_map[r_idx] = ref_key
+            sh_v = str(it.get("sh", ""))
+            stype_v = str(it.get("stype", "straight"))
+            dims_s = " + ".join(f"{k}={v}" for k, v in (it.get("dims") or {}).items())
+            dia_v = int(it.get("dia", 0) or 0)
+            len_v = int(it.get("L", 0) or 0)
+            cnt_1ck = int(it.get("cnt_per_ck", 1) or 1)
+            bars_v = sl_ck * cnt_1ck
+            m_v = len_v * bars_v / 1000.0
+            kg_v = m_v * (math.pi * (dia_v ** 2) / 4.0 * 0.00785)
+            x_v = float(it.get("x", 0.0) or 0.0)
+            y_v = float(it.get("y", 0.0) or 0.0)
+
+            tot_bars += bars_v; tot_m += m_v; tot_kg += kg_v
+            w_info = self._warnings_map.get(ref_key)
+            warn_txt = w_info[1] if w_info else ""
+            row_bg = QBrush(QColor("#FEE2E2" if (w_info and w_info[0] == "err") else ("#FEF3C7" if w_info else ("#F8FAFC" if r_idx % 2 == 1 else "#FFFFFF"))))
+            row_fg = QBrush(QColor("#991B1B" if (w_info and w_info[0] == "err") else ("#92400E" if w_info else "#0F172A")))
+
+            vals = [
+                comp.get("beam_code", ""), comp.get("disp_name", ""), sh_v, stype_v, dims_s,
+                str(dia_v), f"{len_v:,}", str(sl_ck), str(cnt_1ck), f"{bars_v:,}",
+                f"{m_v:,.2f}", f"{kg_v:,.2f}", f"{x_v:.1f}", f"{y_v:.1f}", warn_txt, it.get("note", "")
+            ]
+            for c_i, val in enumerate(vals):
+                item_w = QTableWidgetItem("" if c_i == 3 else val)
+                if c_i == 3:
+                    item_w.setIcon(QIcon(self._get_shape_pixmap(stype_v)))
+                    item_w.setToolTip(stype_v)
+                item_w.setTextAlignment(int(self.det_cols[c_i][3]))
+                item_w.setBackground(row_bg)
+                item_w.setForeground(row_fg)
+                self.preview_table.setItem(r_idx, c_i, item_w)
+
+            gkey = (comp.get("disp_name", ""), dia_v)
+            grouped_sum[gkey]["nhom"] = comp.get("beam_code", "")
+            grouped_sum[gkey]["count"] += 1
+            grouped_sum[gkey]["bars"] += bars_v
+            grouped_sum[gkey]["m"] += m_v
+            grouped_sum[gkey]["kg"] += kg_v
+
+        sum_rows = sorted(grouped_sum.items())
+        if self._sum_sort_state.get("col"):
+            scid = self._sum_sort_state["col"]
+            srev = bool(self._sum_sort_state.get("rev", False))
+            sis_num = scid in self._sum_numeric_cols
+            sum_rows.sort(key=lambda pair: _tree_sort_key(self._sum_val_for_sort(pair, scid), is_numeric=sis_num), reverse=srev)
+
+        self.sum_table.setRowCount(len(sum_rows))
+        for sr_i, ((ck_n, d_v), st_d) in enumerate(sum_rows):
+            svals = [st_d["nhom"], ck_n, f"Ø{d_v}", str(st_d["count"]), f"{st_d['bars']:,}", f"{st_d['m']:,.2f}", f"{st_d['kg']:,.2f}"]
+            for sc_i, sv in enumerate(svals):
+                itw = QTableWidgetItem(sv)
+                itw.setTextAlignment(int(self.sum_cols[sc_i][3]))
+                self.sum_table.setItem(sr_i, sc_i, itw)
+
+        all_rows_cnt = sum(len(c.get("items", [])) for c in self._all_cad_components)
+        warn_badge = f" | ⚠ Cảnh báo: {warn_cnt}" if warn_cnt > 0 else " | ✓ Không lỗi"
+        self.chk_summary_lbl.setText(
+            f"Hiển thị: {len(flat)}/{all_rows_cnt} dòng | Tổng thanh: {tot_bars:,} | "
+            f"Tổng dài: {tot_m:,.2f} m | Tổng KL: {tot_kg:,.2f} kg ({tot_kg/1000.0:,.3f} tấn){warn_badge}"
+        )
+        self._update_header_arrows(self.preview_table, self.det_cols, self._det_sort_state)
+        self._update_header_arrows(self.sum_table, self.sum_cols, self._sum_sort_state)
+
+    def _cell_val_for_sort(self, comp, sl_ck, it, ref_key, cid):
+        dia = int(it.get("dia", 0) or 0)
+        L_v = int(it.get("L", 0) or 0)
+        cnt = int(it.get("cnt_per_ck", 1) or 1)
+        bars = sl_ck * cnt
+        m_v = L_v * bars / 1000.0
+        kg_v = m_v * (math.pi * (dia ** 2) / 4.0 * 0.00785)
+        mapping = {
+            "nhom": comp.get("beam_code", ""),
+            "caukien": comp.get("disp_name", ""),
+            "sh": str(it.get("sh", "")),
+            "hinhdang": str(it.get("stype", "")),
+            "kichthuoc": " + ".join(f"{k}={v}" for k, v in (it.get("dims") or {}).items()),
+            "dia": str(dia),
+            "len_mm": str(L_v),
+            "sl_ck": str(sl_ck),
+            "sl_1ck": str(cnt),
+            "tong_thanh": str(bars),
+            "tong_dai": f"{m_v:.4f}",
+            "tong_kl": f"{kg_v:.4f}",
+            "coord_x": f"{float(it.get('x', 0.0) or 0.0):.2f}",
+            "coord_y": f"{float(it.get('y', 0.0) or 0.0):.2f}",
+            "canhbao": (self._warnings_map.get(ref_key) or ("", ""))[1],
+            "ghichu": str(it.get("note", "")),
+        }
+        return mapping.get(cid, "")
+
+    def _sum_val_for_sort(self, pair, cid):
+        (ck_n, d_v), st_d = pair
+        mapping = {
+            "nhom": st_d["nhom"], "caukien": ck_n, "dia": str(d_v),
+            "so_muc": str(st_d["count"]), "tong_thanh": str(st_d["bars"]),
+            "tong_dai": f"{st_d['m']:.4f}", "tong_kl": f"{st_d['kg']:.4f}",
+        }
+        return mapping.get(cid, "")
+
+    def _update_header_arrows(self, tbl, cols_cfg, state):
+        act = state.get("col")
+        rev = state.get("rev", False)
+        labels = []
+        for cid, htxt, _, _ in cols_cfg:
+            if cid == act:
+                labels.append(f"{htxt} {'▼' if rev else '▲'}")
+            else:
+                labels.append(htxt)
+        tbl.setHorizontalHeaderLabels(labels)
+
+    def _on_click_sort_detail(self, col_idx):
+        cid = self.det_cols[col_idx][0]
+        cur_col, cur_rev = self._det_sort_state.get("col"), self._det_sort_state.get("rev", False)
+        if cur_col != cid:
+            self._det_sort_state = {"col": cid, "rev": False}
+        elif not cur_rev:
+            self._det_sort_state = {"col": cid, "rev": True}
+        else:
+            self._det_sort_state = {"col": None, "rev": False}
+        self.refresh_cad_check_views()
+
+    def _on_click_sort_summary(self, col_idx):
+        cid = self.sum_cols[col_idx][0]
+        cur_col, cur_rev = self._sum_sort_state.get("col"), self._sum_sort_state.get("rev", False)
+        if cur_col != cid:
+            self._sum_sort_state = {"col": cid, "rev": False}
+        elif not cur_rev:
+            self._sum_sort_state = {"col": cid, "rev": True}
+        else:
+            self._sum_sort_state = {"col": None, "rev": False}
+        self.refresh_cad_check_views()
+
+    def _get_selected_row_ref(self):
+        row = self.preview_table.currentRow()
+        if 0 <= row < len(self._row_index_map):
+            return self._row_index_map[row]
+        return None
+
+    def _on_tree_select(self):
+        ref = self._get_selected_row_ref()
+        if not ref:
+            return
+        c_idx, i_idx = ref
+        comp = self._all_cad_components[c_idx]
+        it = comp["items"][i_idx]
+        stype = it.get("stype", "straight")
+        dims = it.get("dims") or {"F": it.get("L", 0)}
+        pm = self._get_shape_pixmap(stype, w=280, h=60)
+        self.shape_img_lbl.setPixmap(pm)
+        w_info = self._warnings_map.get((c_idx, i_idx))
+        w_str = f"\n\n⚠ CẢNH BÁO: {w_info[1]}" if w_info else "\n\n✓ Kiểm tra tự động: Hợp lệ"
+        dims_txt = " + ".join(f"{k}={v:,}" for k, v in dims.items())
+        self.shape_info_lbl.setText(
+            f"Cấu kiện: {comp.get('disp_name')}\n"
+            f"Số hiệu: {it.get('sh')}  |  Ø{it.get('dia')}  |  L = {int(it.get('L', 0) or 0):,} mm\n"
+            f"Số lượng: {comp.get('sl', 1)} × {it.get('cnt_per_ck', 1)} thanh\n"
+            f"Hình dáng: {stype} ({dims_txt})\n"
+            f"Tọa độ CAD: X={float(it.get('x', 0) or 0):.1f}, Y={float(it.get('y', 0) or 0):.1f}"
+            f"{w_str}"
+        )
+
+    def _on_table_context_menu(self, pos):
+        row = self.preview_table.rowAt(pos.y())
+        if row >= 0:
+            self.preview_table.selectRow(row)
+        menu = QMenu(self)
+        menu.addAction("🎯 Zoom thẳng AutoCAD (F3)", self.zoom_selected_bar_live)
+        menu.addAction("✏ Sửa dòng này... (F2)", self.edit_selected_row_dialog)
+        menu.addAction("📋 Nhân đôi dòng (Ctrl+D)", self.duplicate_selected_row)
+        menu.addSeparator()
+        menu.addAction("🗑 Xóa dòng (Delete)", self.delete_selected_row)
+        menu.exec(self.preview_table.viewport().mapToGlobal(pos))
+
+    def reset_cad_check_filter(self):
+        self.chk_comp_edit.clear()
+        self.chk_sh_edit.clear()
+        self.dia_combo.setCurrentText("Tất cả")
+        self.only_warn_chk.setChecked(False)
+        self._det_sort_state = {"col": None, "rev": False}
+        self._sum_sort_state = {"col": None, "rev": False}
+        self.refresh_cad_check_views()
+
+    # ---- Edit Actions ----
+    def zoom_selected_bar_live(self):
+        ref = self._get_selected_row_ref()
+        if not ref:
+            QMessageBox.information(self, "Chưa chọn dòng", "Hãy chọn 1 dòng thanh thép trên bảng trước.")
+            return
+        c_idx, i_idx = ref
+        comp = self._all_cad_components[c_idx]
+        it = comp["items"][i_idx]
+        x_v, y_v = float(it.get("x", 0.0) or 0.0), float(it.get("y", 0.0) or 0.0)
+        zoom_cmd = f"_ZOOM _C {x_v:.1f},{y_v:.1f} 1750"
+        QApplication.clipboard().setText(zoom_cmd)
+        threading.Thread(target=lambda: self.log(f"[Zoom CAD] {comp.get('beam_code')} | SH={it.get('sh')} | {zoom_autocad_live(x_v, y_v, 1750.0)[1]}"), daemon=True).start()
 
     def add_new_row_dialog(self):
-        self._open_item_editor(edit_ref=None)
+        if ItemEditorDialog(self, edit_ref=None).exec() == QDialog.Accepted:
+            self._update_dia_combobox()
+            self.refresh_cad_check_views()
 
     def edit_selected_row_dialog(self):
-        sel = self.preview_tree.selection()
-        if not sel or sel[0] not in self._row_index_map:
-            messagebox.showinfo("Chưa chọn dòng", "Hãy chọn 1 dòng trên bảng chi tiết để sửa.")
+        ref = self._get_selected_row_ref()
+        if not ref:
+            QMessageBox.information(self, "Chưa chọn dòng", "Hãy chọn 1 dòng trên bảng chi tiết để sửa.")
             return
-        self._open_item_editor(edit_ref=self._row_index_map[sel[0]])
+        if ItemEditorDialog(self, edit_ref=ref).exec() == QDialog.Accepted:
+            self._update_dia_combobox()
+            self.refresh_cad_check_views()
 
     def duplicate_selected_row(self):
-        sel = self.preview_tree.selection()
-        if not sel or sel[0] not in self._row_index_map:
-            messagebox.showinfo("Chưa chọn dòng", "Hãy chọn 1 dòng để nhân đôi.")
+        ref = self._get_selected_row_ref()
+        if not ref:
+            QMessageBox.information(self, "Chưa chọn dòng", "Hãy chọn 1 dòng để nhân đôi.")
             return
-        c_idx, i_idx = self._row_index_map[sel[0]]
+        c_idx, i_idx = ref
         comp = self._all_cad_components[c_idx]
         orig = comp["items"][i_idx]
-        clone = dict(orig)
-        clone["dims"] = dict(orig.get("dims") or {})
-        clone["vmap"] = dict(orig.get("vmap") or {})
+        clone = dict(orig); clone["dims"] = dict(orig.get("dims") or {}); clone["vmap"] = dict(orig.get("vmap") or {})
         comp["items"].insert(i_idx + 1, clone)
         self.refresh_cad_check_views()
-        self.log(f"[Nhân đôi] Đã nhân đôi dòng SH={clone.get('sh')} Ø{clone.get('dia')} L={clone.get('L')} trong '{comp.get('disp_name')}'.")
+        self.log(f"[Nhân đôi] Đã nhân đôi dòng SH={clone.get('sh')} trong '{comp.get('disp_name')}'.")
 
     def merge_duplicate_rows(self):
         if not self._all_cad_components:
             return
         merged_count = 0
         for comp in self._all_cad_components:
-            new_items = []
-            seen = {}
+            new_items, seen = [], {}
             for it in comp.get("items", []):
-                key = (
-                    str(it.get("sh", "")).strip().upper(),
-                    int(it.get("dia", 0) or 0),
-                    int(it.get("L", 0) or 0),
-                    str(it.get("stype", "")),
-                )
+                key = (str(it.get("sh", "")).strip().upper(), int(it.get("dia", 0) or 0), int(it.get("L", 0) or 0), str(it.get("stype", "")))
                 if key in seen:
                     seen[key]["cnt_per_ck"] = int(seen[key].get("cnt_per_ck", 1) or 1) + int(it.get("cnt_per_ck", 1) or 1)
                     merged_count += 1
                 else:
-                    cp = dict(it)
-                    seen[key] = cp
-                    new_items.append(cp)
+                    cp = dict(it); seen[key] = cp; new_items.append(cp)
             comp["items"] = new_items
         self.refresh_cad_check_views()
-        self.log(f"[Gộp trùng] Đã gộp {merged_count} dòng trùng hoàn toàn (cùng Cấu kiện, SH, Ø, L, Hình dáng).")
-        messagebox.showinfo("Gộp trùng xong", f"Đã gộp {merged_count} dòng trùng trong cùng cấu kiện.")
+        self.log(f"[Gộp trùng] Đã gộp {merged_count} dòng trùng.")
+        QMessageBox.information(self, "Gộp trùng xong", f"Đã gộp {merged_count} dòng trùng trong cùng cấu kiện.")
 
     def rename_selected_component(self):
-        from tkinter import simpledialog
-        sel = self.preview_tree.selection()
-        if not sel or sel[0] not in self._row_index_map:
-            messagebox.showinfo("Chưa chọn dòng", "Hãy chọn 1 dòng của cấu kiện cần đổi tên.")
+        ref = self._get_selected_row_ref()
+        if not ref:
+            QMessageBox.information(self, "Chưa chọn dòng", "Hãy chọn 1 dòng của cấu kiện cần đổi tên.")
             return
-        c_idx, _ = self._row_index_map[sel[0]]
+        c_idx, _ = ref
         comp = self._all_cad_components[c_idx]
         old_name = comp.get("disp_name", "")
-        new_name = simpledialog.askstring("Đổi tên Cấu kiện", f"Nhập tên mới cho '{old_name}':", initialvalue=old_name, parent=self.root)
-        if new_name and new_name.strip():
+        new_name, ok = QInputDialog.getText(self, "Đổi tên Cấu kiện", f"Nhập tên mới cho '{old_name}':", text=old_name)
+        if ok and new_name.strip():
             comp["disp_name"] = new_name.strip()
             comp["beam_code"] = new_name.strip().split("(")[0].strip()
             self.refresh_cad_check_views()
-            self.log(f"[Chỉnh sửa] Đã đổi tên cấu kiện '{old_name}' -> '{comp['disp_name']}'.")
+            self.log(f"[Chỉnh sửa] Đổi tên '{old_name}' -> '{comp['disp_name']}'.")
 
     def change_selected_sl_ck(self):
-        from tkinter import simpledialog
-        sel = self.preview_tree.selection()
-        if not sel or sel[0] not in self._row_index_map:
-            messagebox.showinfo("Chưa chọn dòng", "Hãy chọn 1 dòng của cấu kiện cần đổi SL CK.")
+        ref = self._get_selected_row_ref()
+        if not ref:
+            QMessageBox.information(self, "Chưa chọn dòng", "Hãy chọn 1 dòng của cấu kiện cần đổi SL CK.")
             return
-        c_idx, _ = self._row_index_map[sel[0]]
+        c_idx, _ = ref
         comp = self._all_cad_components[c_idx]
         old_sl = int(comp.get("sl", 1) or 1)
-        new_sl = simpledialog.askinteger("Đổi SL Cấu kiện", f"Nhập số lượng cấu kiện (SL CK) cho '{comp.get('disp_name')}':", initialvalue=old_sl, minvalue=1, parent=self.root)
-        if new_sl:
+        new_sl, ok = QInputDialog.getInt(self, "Đổi SL Cấu kiện", f"Nhập SL CK cho '{comp.get('disp_name')}':", value=old_sl, minValue=1)
+        if ok:
             comp["sl"] = int(new_sl)
             self.refresh_cad_check_views()
-            self.log(f"[Chỉnh sửa] Đã đổi SL CK của '{comp.get('disp_name')}': {old_sl} -> {new_sl}.")
+            self.log(f"[Chỉnh sửa] Đổi SL CK '{comp.get('disp_name')}': {old_sl} -> {new_sl}.")
 
     def delete_selected_row(self):
-        sel = self.preview_tree.selection()
-        if not sel:
-            messagebox.showinfo("Chưa chọn dòng", "Hãy chọn ít nhất 1 dòng trên bảng để xóa.")
+        rows = sorted({idx.row() for idx in self.preview_table.selectionModel().selectedRows()}, reverse=True)
+        if not rows:
+            QMessageBox.information(self, "Chưa chọn dòng", "Hãy chọn ít nhất 1 dòng trên bảng để xóa.")
             return
-        refs_to_del = sorted([self._row_index_map[iid] for iid in sel if iid in self._row_index_map], reverse=True)
-        for c_idx, i_idx in refs_to_del:
+        refs = sorted([self._row_index_map[r] for r in rows if 0 <= r < len(self._row_index_map) and self._row_index_map[r]], reverse=True)
+        for c_idx, i_idx in refs:
             if 0 <= c_idx < len(self._all_cad_components):
                 items = self._all_cad_components[c_idx].get("items", [])
                 if 0 <= i_idx < len(items):
@@ -5954,66 +5796,46 @@ class RebarApp:
         self._all_cad_components = [c for c in self._all_cad_components if c.get("items")]
         self._update_dia_combobox()
         self.refresh_cad_check_views()
-        self.log(f"[Chỉnh sửa] Đã xóa {len(refs_to_del)} dòng khỏi bảng check.")
+        self.log(f"[Chỉnh sửa] Đã xóa {len(refs)} dòng.")
 
     def clear_all_rows(self):
         if not self._all_cad_components:
             return
-        if messagebox.askyesno("Xác nhận", "Xóa toàn bộ dữ liệu đang hiển thị trên bảng check?"):
+        if QMessageBox.question(self, "Xác nhận", "Xóa toàn bộ dữ liệu đang hiển thị trên bảng?") == QMessageBox.Yes:
             self._all_cad_components = []
             self._filtered_cad_components = []
             self._update_dia_combobox()
             self.refresh_cad_check_views()
-            self.shape_canvas.delete("all")
-            self.log("[Chỉnh sửa] Đã xóa toàn bộ bảng check.")
+            self.shape_img_lbl.clear()
 
+    # ---- JSON / Excel I/O ----
     def save_json_data(self):
         import json
         if not self._all_cad_components:
-            messagebox.showinfo("Trống", "Chưa có dữ liệu trên bảng check để lưu JSON.")
+            QMessageBox.information(self, "Trống", "Chưa có dữ liệu để lưu JSON.")
             return
-        path = filedialog.asksaveasfilename(
-            title="Lưu dữ liệu check ra file JSON",
-            defaultextension=".json",
-            filetypes=[("JSON file", "*.json")],
-        )
-        if not path:
-            return
-        try:
+        path, _ = QFileDialog.getSaveFileName(self, "Lưu dữ liệu JSON", "", "JSON (*.json)")
+        if path:
             with open(path, "w", encoding="utf-8") as jf:
                 json.dump(self._all_cad_components, jf, ensure_ascii=False, indent=2)
-            self.log(f"[JSON] Đã lưu dữ liệu check: {path}")
-        except Exception as exc:
-            messagebox.showerror("Lỗi lưu JSON", str(exc))
+            self.log(f"[JSON] Đã lưu: {path}")
 
     def load_json_data(self):
         import json
-        path = filedialog.askopenfilename(
-            title="Mở file JSON đã lưu",
-            filetypes=[("JSON file", "*.json"), ("Tất cả tệp", "*.*")],
-        )
-        if not path:
-            return
-        try:
+        path, _ = QFileDialog.getOpenFileName(self, "Mở file JSON", "", "JSON (*.json);;Tất cả (*.*)")
+        if path:
             with open(path, "r", encoding="utf-8") as jf:
                 data = json.load(jf)
-            if not isinstance(data, list):
-                raise ValueError("File JSON không đúng định dạng danh sách cấu kiện.")
             self._all_cad_components = data
             self._update_dia_combobox()
             self.refresh_cad_check_views()
-            if not self.out_var.get().strip():
+            if not self.out_edit.text().strip():
                 stem = os.path.splitext(os.path.basename(path))[0]
-                self.out_var.set(os.path.join(os.path.dirname(path), f"Thong_ke_thep_{stem}.xlsx"))
-            self.log(f"[JSON] Đã nạp {len(data)} cấu kiện từ {os.path.basename(path)}.")
-        except Exception as exc:
-            messagebox.showerror("Lỗi mở JSON", str(exc))
+                self.out_edit.setText(os.path.join(os.path.dirname(path), f"Thong_ke_thep_{stem}.xlsx"))
+            self.log(f"[JSON] Đã nạp {len(data)} cấu kiện.")
 
     def import_excel_action(self):
-        path = filedialog.askopenfilename(
-            title="Chọn file Excel thống kê thép (.xlsx) để nạp & chạy lại tổ hợp cắt",
-            filetypes=[("Excel Workbook", "*.xlsx"), ("Tất cả tệp", "*.*")],
-        )
+        path, _ = QFileDialog.getOpenFileName(self, "Chọn file Excel (.xlsx)", "", "Excel (*.xlsx)")
         if not path:
             return
         try:
@@ -6024,12 +5846,10 @@ class RebarApp:
             self._update_dia_combobox()
             self.refresh_cad_check_views()
             stem = os.path.splitext(os.path.basename(path))[0]
-            self.out_var.set(os.path.join(os.path.dirname(path), f"{stem}_ToHopCat_CapNhat.xlsx"))
-            r_cnt = sum(len(c.get("items", [])) for c in comps)
-            self.log(f"[Nhập Excel] Đã nạp {len(comps)} cấu kiện ({r_cnt} dòng) từ '{os.path.basename(path)}'. Có thể bấm XUẤT EXCEL để chạy lại tổ hợp cắt!")
+            self.out_edit.setText(os.path.join(os.path.dirname(path), f"{stem}_ToHopCat_CapNhat.xlsx"))
+            self.log(f"[Nhập Excel] Đã nạp {len(comps)} cấu kiện từ '{os.path.basename(path)}'.")
         except Exception as exc:
-            self.log(f"[LỖI NHẬP EXCEL] {exc}")
-            messagebox.showerror("Lỗi nhập Excel", str(exc))
+            QMessageBox.critical(self, "Lỗi nhập Excel", str(exc))
 
     def _load_any_source_components(self, path: str):
         low = path.lower()
@@ -6040,237 +5860,61 @@ class RebarApp:
         if low.endswith(".xlsx"):
             return import_excel_components(path)
         real_p = convert_dwg_to_dxf(path, log_fn=self.log) if low.endswith(".dwg") else path
-        return link_rebar_by_sh(parse_dxf_components(real_p), mode=("link_all" if self.link_sh_var.get() else "none"))
+        return link_rebar_by_sh(parse_dxf_components(real_p), mode=("link_all" if self.link_sh_chk.isChecked() else "none"))
 
-    def open_rev_compare_dialog(self):
-        win = tk.Toplevel(self.root)
-        win.title("So sánh 2 phiên bản bản vẽ (Rev cũ vs Rev mới)")
-        win.geometry("940x560")
-        win.transient(self.root)
-
-        frm = tk.Frame(win, padx=12, pady=10)
-        frm.pack(fill="both", expand=True)
-        frm.columnconfigure(1, weight=1)
-        frm.rowconfigure(3, weight=1)
-
-        v_old = tk.StringVar()
-        v_new = tk.StringVar(value="[Bảng đang mở trên App]" if self._all_cad_components else "")
-        state_data = {"old_comps": None, "new_comps": None}
-
-        ftypes = [("CAD / JSON / Excel", "*.dxf *.dwg *.json *.xlsx"), ("Tất cả tệp", "*.*")]
-        tk.Label(frm, text="Bản cũ (Rev 1):", font=("Segoe UI", 9, "bold")).grid(row=0, column=0, sticky="w", pady=3)
-        ttk.Entry(frm, textvariable=v_old).grid(row=0, column=1, sticky="we", padx=6, pady=3)
-        ttk.Button(frm, text="Chọn Rev cũ...", command=lambda: v_old.set(filedialog.askopenfilename(parent=win, filetypes=ftypes) or v_old.get())).grid(row=0, column=2, pady=3)
-
-        tk.Label(frm, text="Bản mới (Rev 2):", font=("Segoe UI", 9, "bold")).grid(row=1, column=0, sticky="w", pady=3)
-        ttk.Entry(frm, textvariable=v_new).grid(row=1, column=1, sticky="we", padx=6, pady=3)
-        new_b_grp = tk.Frame(frm)
-        new_b_grp.grid(row=1, column=2, pady=3)
-        ttk.Button(new_b_grp, text="Chọn Rev mới...", command=lambda: v_new.set(filedialog.askopenfilename(parent=win, filetypes=ftypes) or v_new.get())).pack(side="left", padx=(0, 4))
-        ttk.Button(new_b_grp, text="Dùng bảng hiện tại", command=lambda: v_new.set("[Bảng đang mở trên App]")).pack(side="left")
-
-        act_f = tk.Frame(frm)
-        act_f.grid(row=2, column=0, columnspan=3, sticky="we", pady=6)
-        summary_lbl_var = tk.StringVar(value="Chọn Rev cũ & Rev mới rồi bấm '⚖ Chạy so sánh'.")
-        tk.Label(act_f, textvariable=summary_lbl_var, font=("Segoe UI", 9, "bold"), fg="#1B365D").pack(side="left")
-
-        nb = ttk.Notebook(frm)
-        nb.grid(row=3, column=0, columnspan=3, sticky="nsew")
-        t_ck = tk.Frame(nb)
-        t_dia = tk.Frame(nb)
-        t_ck.columnconfigure(0, weight=1); t_ck.rowconfigure(0, weight=1)
-        t_dia.columnconfigure(0, weight=1); t_dia.rowconfigure(0, weight=1)
-        nb.add(t_ck, text="📋 Chênh lệch theo Cấu kiện")
-        nb.add(t_dia, text="📊 Chênh lệch theo Đường kính Ø")
-
-        ck_tree = ttk.Treeview(t_ck, columns=("ck", "ob", "nb", "db", "okg", "nkg", "dkg", "pct", "st"), show="headings")
-        ck_hdrs_map = {}
-        ck_sort_st = {"col": None, "rev": False}
-        ck_num_cols = {"ob", "nb", "db", "okg", "nkg", "dkg", "pct"}
-        def _sort_ck(c_id):
-            rev = (ck_sort_st["col"] == c_id and not ck_sort_st["rev"])
-            ck_sort_st["col"], ck_sort_st["rev"] = c_id, rev
-            self._apply_tree_sort(ck_tree, ck_hdrs_map, ck_num_cols, c_id, rev, keep_warn_tags=False)
-        for cid, ht, wpx, anc in [
-            ("ck", "Cấu kiện", 180, "w"), ("ob", "Thanh cũ", 80, "e"), ("nb", "Thanh mới", 80, "e"),
-            ("db", "Δ Thanh", 75, "e"), ("okg", "KL cũ (kg)", 95, "e"), ("nkg", "KL mới (kg)", 95, "e"),
-            ("dkg", "Δ KL (kg)", 95, "e"), ("pct", "% Đổi", 70, "e"), ("st", "Trạng thái", 95, "center")
-        ]:
-            ck_hdrs_map[cid] = ht
-            ck_tree.heading(cid, text=ht, command=lambda c=cid: _sort_ck(c)); ck_tree.column(cid, width=wpx, anchor=anc)
-        ck_tree.tag_configure("inc", background="#FEF3C7", foreground="#92400E")
-        ck_tree.tag_configure("dec", background="#DCFCE7", foreground="#166534")
-        ck_sy = ttk.Scrollbar(t_ck, orient="vertical", command=ck_tree.yview)
-        ck_tree.configure(yscrollcommand=ck_sy.set)
-        ck_tree.grid(row=0, column=0, sticky="nsew"); ck_sy.grid(row=0, column=1, sticky="ns")
-
-        dia_tree = ttk.Treeview(t_dia, columns=("dia", "ob", "nb", "db", "om", "nm", "okg", "nkg", "dkg"), show="headings")
-        dia_hdrs_map = {}
-        dia_sort_st = {"col": None, "rev": False}
-        dia_num_cols = {"dia", "ob", "nb", "db", "om", "nm", "okg", "nkg", "dkg"}
-        def _sort_dia(c_id):
-            rev = (dia_sort_st["col"] == c_id and not dia_sort_st["rev"])
-            dia_sort_st["col"], dia_sort_st["rev"] = c_id, rev
-            self._apply_tree_sort(dia_tree, dia_hdrs_map, dia_num_cols, c_id, rev, keep_warn_tags=False)
-        for cid, ht, wpx, anc in [
-            ("dia", "Ø (mm)", 80, "center"), ("ob", "Thanh cũ", 85, "e"), ("nb", "Thanh mới", 85, "e"),
-            ("db", "Δ Thanh", 80, "e"), ("om", "Dài cũ (m)", 95, "e"), ("nm", "Dài mới (m)", 95, "e"),
-            ("okg", "KL cũ (kg)", 100, "e"), ("nkg", "KL mới (kg)", 100, "e"), ("dkg", "Δ KL (kg)", 100, "e")
-        ]:
-            dia_hdrs_map[cid] = ht
-            dia_tree.heading(cid, text=ht, command=lambda c=cid: _sort_dia(c)); dia_tree.column(cid, width=wpx, anchor=anc)
-        dia_sy = ttk.Scrollbar(t_dia, orient="vertical", command=dia_tree.yview)
-        dia_tree.configure(yscrollcommand=dia_sy.set)
-        dia_tree.grid(row=0, column=0, sticky="nsew"); dia_sy.grid(row=0, column=1, sticky="ns")
-
-        def _run_compare():
-            p_old = v_old.get().strip()
-            p_new = v_new.get().strip()
-            if not p_old or not os.path.exists(p_old):
-                messagebox.showwarning("Thiếu Rev cũ", "Vui lòng chọn file Rev cũ hợp lệ.", parent=win)
-                return
-            try:
-                old_c = self._load_any_source_components(p_old)
-                if p_new == "[Bảng đang mở trên App]":
-                    if not self._all_cad_components:
-                        raise ValueError("Bảng hiện tại trên app đang trống.")
-                    new_c = self._all_cad_components
-                elif p_new and os.path.exists(p_new):
-                    new_c = self._load_any_source_components(p_new)
-                else:
-                    raise ValueError("Vui lòng chọn file Rev mới hợp lệ hoặc dùng bảng hiện tại.")
-
-                state_data["old_comps"] = old_c
-                state_data["new_comps"] = new_c
-                ck_rows, dia_rows = compare_rebar_revisions(old_c, new_c)
-
-                for iid in ck_tree.get_children():
-                    ck_tree.delete(iid)
-                for iid in dia_tree.get_children():
-                    dia_tree.delete(iid)
-
-                for r in ck_rows:
-                    tg = ("inc",) if r["diff_kg"] > 0.01 else (("dec",) if r["diff_kg"] < -0.01 else ())
-                    ck_tree.insert("", "end", values=(
-                        r["ck"], f"{r['old_bars']:,}", f"{r['new_bars']:,}", f"{r['diff_bars']:+,}",
-                        f"{r['old_kg']:,.2f}", f"{r['new_kg']:,.2f}", f"{r['diff_kg']:+,.2f}",
-                        f"{r['pct']:+.1f}%", r["status"]
-                    ), tags=tg)
-
-                for dr in dia_rows:
-                    dia_tree.insert("", "end", values=(
-                        f"Ø{dr['dia']}", f"{dr['old_bars']:,}", f"{dr['new_bars']:,}", f"{dr['diff_bars']:+,}",
-                        f"{dr['old_m']:,.2f}", f"{dr['new_m']:,.2f}",
-                        f"{dr['old_kg']:,.2f}", f"{dr['new_kg']:,.2f}", f"{dr['diff_kg']:+,.2f}"
-                    ))
-
-                tot_old = sum(r["old_kg"] for r in ck_rows)
-                tot_new = sum(r["new_kg"] for r in ck_rows)
-                tot_diff = tot_new - tot_old
-                summary_lbl_var.set(f"Tổng KL cũ: {tot_old:,.2f} kg | Mới: {tot_new:,.2f} kg | Chênh lệch: {tot_diff:+,.2f} kg ({(tot_diff/tot_old*100 if tot_old else 0):+.1f}%)")
-            except Exception as exc:
-                messagebox.showerror("Lỗi so sánh Rev", str(exc), parent=win)
-
-        def _export_compare():
-            if not state_data["old_comps"] or not state_data["new_comps"]:
-                _run_compare()
-            if not state_data["old_comps"] or not state_data["new_comps"]:
-                return
-            out_p = filedialog.asksaveasfilename(
-                parent=win, title="Lưu Báo cáo So sánh Rev (.xlsx)",
-                defaultextension=".xlsx", initialfile="Bao_Cao_So_Sanh_Rev.xlsx",
-                filetypes=[("Excel Workbook", "*.xlsx")],
-            )
-            if not out_p:
-                return
-            try:
-                export_rev_comparison_xlsx(state_data["old_comps"], state_data["new_comps"], v_old.get(), v_new.get(), out_p)
-                self.log(f"[So sánh Rev] Đã xuất báo cáo Excel: {out_p}")
-                messagebox.showinfo("Hoàn tất", f"Đã xuất báo cáo so sánh Rev:\n{out_p}", parent=win)
-            except Exception as exc:
-                messagebox.showerror("Lỗi xuất Excel", str(exc), parent=win)
-
-        tk.Button(
-            act_f, text="📊 Xuất Excel So sánh", font=("Segoe UI", 9, "bold"),
-            bg="#15803D", fg="white", padx=10, pady=4, relief="flat", cursor="hand2",
-            command=_export_compare,
-        ).pack(side="right", padx=(6, 0))
-        tk.Button(
-            act_f, text="⚖ Chạy so sánh", font=("Segoe UI", 9, "bold"),
-            bg="#4F46E5", fg="white", padx=12, pady=4, relief="flat", cursor="hand2",
-            command=_run_compare,
-        ).pack(side="right")
-
+    # ---- CAD Load Worker ----
     def load_cad_check_data(self, silent: bool = False):
-        dxf_p = self.dxf_var.get().strip()
-        dxf_list = [p.strip() for p in dxf_p.split(";") if p.strip() and os.path.exists(p.strip())]
+        dxf_list = [p.strip() for p in self.dxf_edit.text().split(";") if p.strip() and os.path.exists(p.strip())]
         if not dxf_list:
             if not silent:
-                messagebox.showwarning("Chưa có file CAD", "Vui lòng chọn file .DWG hoặc .DXF trước khi đọc.")
+                QMessageBox.warning(self, "Chưa có file CAD", "Vui lòng chọn file .DWG hoặc .DXF trước khi đọc.")
             return
-
         self._save_current_ai_prefs()
-        mode_sh = "link_all" if self.link_sh_var.get() else "none"
-        read_mode = self.read_mode_var.get()
-        ks = _normalize_key_list(self.api_key_var.get().strip(), self.api_keys_list)
-        api_k = ks[0] if ks else ""
-        b_keys = ks[1:]
-        mdl = self.ai_model_var.get().strip() or "gemini-3.0-flash"
-        t_lvl = self.thinking_level_var.get().strip() or "high"
-        extra_p = self.extra_prompt_var.get().strip()
-        fast_m = bool(self.fast_mode_var.get())
+        mode_sh = "link_all" if self.link_sh_chk.isChecked() else "none"
+        read_mode = "online" if self.rb_online.isChecked() else "offline"
+        ks = _normalize_key_list(self.api_key_val, self.api_keys_list)
+        api_k, b_keys = (ks[0], ks[1:]) if ks else ("", [])
+        mdl, t_lvl = self.ai_model_val or "gemini-3.0-flash", self.thinking_level_val or "high"
+        extra_p, fast_m = self.extra_prompt_edit.text().strip(), self.fast_mode_chk.isChecked()
+        self.log(f"[Đọc CAD - {'AI Online' if read_mode == 'online' else 'Offline CAD'}] Đang xử lý {len(dxf_list)} file...")
 
-        mode_lbl = f"AI Online ({mdl})" if read_mode == "online" else "Offline CAD"
-        self.log(f"[Đọc CAD - {mode_lbl}] Đang xử lý {len(dxf_list)} file bản vẽ...")
-
-        def _read_worker():
+        def _w():
             try:
                 loaded = []
                 for fp in dxf_list:
                     real_p = convert_dwg_to_dxf(fp, log_fn=self.log) if fp.lower().endswith(".dwg") else fp
                     comps = link_rebar_by_sh(parse_dxf_components(real_p), mode=mode_sh)
-                    if read_mode == "online":
-                        if api_k:
-                            try:
-                                comps, _, _, _ = ai_online_supplement_from_cad_texts(
-                                    api_key=api_k,
-                                    dxf_path=real_p,
-                                    components=comps,
-                                    extra_prompt=extra_p,
-                                    fast_mode=fast_m,
-                                    model=mdl,
-                                    thinking_level=t_lvl,
-                                    backup_keys=b_keys,
-                                    log_fn=self.log,
-                                )
-                            except Exception as ai_exc:
-                                self.log(f"[CẢNH BÁO AI ONLINE] {ai_exc} -> Giữ nguyên kết quả đọc CAD nội bộ.")
-                        else:
-                            self.log("[AI Online] Chưa có API Key -> Tự động đọc bằng Offline CAD (bấm '⚙ Phiên AI / Key' để nhập Key).")
+                    if read_mode == "online" and api_k:
+                        try:
+                            comps, _, _, _ = ai_online_supplement_from_cad_texts(
+                                api_key=api_k, dxf_path=real_p, components=comps, extra_prompt=extra_p,
+                                fast_mode=fast_m, model=mdl, thinking_level=t_lvl, backup_keys=b_keys, log_fn=self.log
+                            )
+                        except Exception as ai_exc:
+                            self.log(f"[CẢNH BÁO AI ONLINE] {ai_exc}")
                     if len(dxf_list) > 1:
                         stem = os.path.splitext(os.path.basename(fp))[0]
                         for c in comps:
                             c["disp_name"] = f"{c['disp_name']} [{stem}]"
                     loaded.extend(comps)
-
-                def _done():
-                    self._all_cad_components = loaded
-                    self._update_dia_combobox()
-                    self.refresh_cad_check_views()
-                    r_cnt = sum(len(c.get("items", [])) for c in loaded)
-                    w_cnt = len(self._warnings_map)
-                    self.log(f"[Check CAD] Đã nạp {len(loaded)} cấu kiện ({r_cnt} dòng, {w_cnt} dòng có cảnh báo) lên bảng 2 tab.")
-                self.root.after(0, _done)
+                self.signals.cad_loaded.emit(loaded)
             except Exception as exc:
                 self.log(f"[LỖI ĐỌC CAD] {exc}")
                 if not silent:
-                    self.root.after(0, lambda e=exc: messagebox.showerror("Lỗi đọc CAD", str(e)))
+                    self.signals.cad_error.emit(str(exc))
 
-        threading.Thread(target=_read_worker, daemon=True).start()
+        threading.Thread(target=_w, daemon=True).start()
 
+    def _on_cad_loaded(self, loaded):
+        self._all_cad_components = loaded
+        self._update_dia_combobox()
+        self.refresh_cad_check_views()
+        r_cnt = sum(len(c.get("items", [])) for c in loaded)
+        self.log(f"[Check CAD] Đã nạp {len(loaded)} cấu kiện ({r_cnt} dòng, {len(self._warnings_map)} cảnh báo).")
+
+    # ---- AI Audit ----
     def _apply_ai_fixes(self, selected_fixes, row_lookup):
-        applied = 0
-        delete_refs = []
+        applied, delete_refs = 0, []
         for fx in selected_fixes:
             rid = str(fx.get("row_id", "")).strip().upper()
             if rid not in row_lookup:
@@ -6286,268 +5930,229 @@ class RebarApp:
             if action == "delete":
                 delete_refs.append((c_idx, i_idx))
             elif action == "update":
-                field = str(fx.get("field", "")).strip()
-                new_val = fx.get("new_value")
-                it = items[i_idx]
+                field, new_val, it = str(fx.get("field", "")).strip(), fx.get("new_value"), items[i_idx]
                 try:
                     if field == "disp_name" and new_val:
-                        comp["disp_name"] = str(new_val).strip()
-                        comp["beam_code"] = comp["disp_name"].split("(")[0].strip()
-                        applied += 1
+                        comp["disp_name"] = str(new_val).strip(); comp["beam_code"] = comp["disp_name"].split("(")[0].strip(); applied += 1
                     elif field == "sl_ck":
-                        comp["sl"] = max(1, int(new_val))
-                        applied += 1
+                        comp["sl"] = max(1, int(new_val)); applied += 1
                     elif field == "sh":
-                        it["sh"] = str(new_val).strip()
-                        applied += 1
+                        it["sh"] = str(new_val).strip(); applied += 1
                     elif field == "dia":
-                        it["dia"] = int(new_val)
-                        applied += 1
+                        it["dia"] = int(new_val); applied += 1
                     elif field == "L":
                         it["L"] = int(new_val)
-                        if it.get("stype") == "straight":
-                            it["dims"] = {"F": it["L"]}
+                        if it.get("stype") == "straight": it["dims"] = {"F": it["L"]}
                         applied += 1
                     elif field == "cnt_per_ck":
-                        it["cnt_per_ck"] = max(1, int(new_val))
-                        applied += 1
+                        it["cnt_per_ck"] = max(1, int(new_val)); applied += 1
                     elif field == "note":
-                        it["note"] = str(new_val).strip()
-                        applied += 1
+                        it["note"] = str(new_val).strip(); applied += 1
                 except Exception:
                     continue
-
         for c_idx, i_idx in sorted(set(delete_refs), reverse=True):
             if 0 <= c_idx < len(self._all_cad_components):
                 items = self._all_cad_components[c_idx].get("items", [])
                 if 0 <= i_idx < len(items):
-                    items.pop(i_idx)
-                    applied += 1
-
+                    items.pop(i_idx); applied += 1
         self._all_cad_components = [c for c in self._all_cad_components if c.get("items")]
         self._update_dia_combobox()
         self.refresh_cad_check_views()
-        self.log(f"[AI Áp dụng 1 chạm] Đã áp dụng thành công {applied} gợi ý chỉnh sửa lên bảng!")
+        self.log(f"[AI Áp dụng 1 chạm] Đã áp dụng {applied} gợi ý!")
         return applied
-
-    def _show_ai_report_window(self, report_text: str, model_name: str, fixes=None, row_lookup=None):
-        fixes = fixes or []
-        row_lookup = row_lookup or {}
-        win = tk.Toplevel(self.root)
-        win.title(f"Báo cáo AI Soát lỗi bảng ({model_name})")
-        win.geometry("820x580")
-
-        top_f = tk.Frame(win, padx=10, pady=8)
-        top_f.pack(fill="both", expand=True)
-        top_f.columnconfigure(0, weight=1)
-        top_f.rowconfigure(0, weight=3)
-
-        txt = tk.Text(top_f, font=("Segoe UI", 10), wrap="word", padx=10, pady=8, bg="#FFFFFF", fg="#0F172A")
-        sy = ttk.Scrollbar(top_f, orient="vertical", command=txt.yview)
-        txt.configure(yscrollcommand=sy.set)
-        txt.grid(row=0, column=0, sticky="nsew")
-        sy.grid(row=0, column=1, sticky="ns")
-        txt.insert("1.0", report_text or "Không có phản hồi.")
-        txt.configure(state="disabled")
-
-        if fixes:
-            top_f.rowconfigure(2, weight=2)
-            tk.Label(
-                top_f,
-                text=f"✨ Gợi ý chỉnh sửa tự động từ AI ({len(fixes)} mục — nháy vào dòng để bật/tắt ☑ rồi bấm Áp dụng):",
-                font=("Segoe UI", 9, "bold"), fg="#1B365D",
-            ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(8, 4))
-
-            fx_tree = ttk.Treeview(top_f, columns=("sel", "rid", "act", "fld", "val", "reason"), show="headings", height=6)
-            for cid, ht, wpx, anc in [
-                ("sel", "Chọn", 48, "center"), ("rid", "Mã dòng", 65, "center"),
-                ("act", "Hành động", 78, "center"), ("fld", "Trường", 85, "center"),
-                ("val", "Giá trị mới", 110, "w"), ("reason", "Lý do đề xuất", 360, "w")
-            ]:
-                fx_tree.heading(cid, text=ht); fx_tree.column(cid, width=wpx, anchor=anc)
-            fx_sy = ttk.Scrollbar(top_f, orient="vertical", command=fx_tree.yview)
-            fx_tree.configure(yscrollcommand=fx_sy.set)
-            fx_tree.grid(row=2, column=0, sticky="nsew")
-            fx_sy.grid(row=2, column=1, sticky="ns")
-
-            checked_map = {}
-            for idx_f, fx in enumerate(fixes):
-                iid = fx_tree.insert("", "end", values=(
-                    "☑", fx.get("row_id", ""), fx.get("action", ""),
-                    fx.get("field", "-"), fx.get("new_value", "-"), fx.get("reason", "")
-                ))
-                checked_map[iid] = [True, fx]
-
-            def _toggle_fix(_e):
-                sel_i = fx_tree.selection()
-                if not sel_i:
-                    return
-                iid = sel_i[0]
-                if iid in checked_map:
-                    checked_map[iid][0] = not checked_map[iid][0]
-                    vals = list(fx_tree.item(iid, "values"))
-                    vals[0] = "☑" if checked_map[iid][0] else "☐"
-                    fx_tree.item(iid, values=vals)
-
-            fx_tree.bind("<ButtonRelease-1>", _toggle_fix)
-
-            b_bar = tk.Frame(top_f)
-            b_bar.grid(row=3, column=0, columnspan=2, sticky="e", pady=(8, 0))
-
-            def _do_apply():
-                chosen = [pair[1] for pair in checked_map.values() if pair[0]]
-                if not chosen:
-                    messagebox.showinfo("Chưa chọn gợi ý", "Hãy tích chọn ít nhất 1 gợi ý để áp dụng.", parent=win)
-                    return
-                cnt_ok = self._apply_ai_fixes(chosen, row_lookup)
-                messagebox.showinfo("Đã áp dụng", f"Đã áp dụng {cnt_ok} chỉnh sửa từ AI lên bảng!", parent=win)
-                win.destroy()
-
-            tk.Button(
-                b_bar, text="✅ Áp dụng gợi ý đã chọn lên bảng", font=("Segoe UI", 9, "bold"),
-                bg="#15803D", fg="white", padx=14, pady=5, relief="flat", cursor="hand2",
-                command=_do_apply,
-            ).pack(side="left", padx=(0, 6))
-            tk.Button(
-                b_bar, text="Đóng", font=("Segoe UI", 9),
-                bg="#E2E8F0", fg="#0F172A", padx=12, pady=5, relief="flat", cursor="hand2",
-                command=win.destroy,
-            ).pack(side="left")
 
     def online_key_action(self):
         self._save_current_ai_prefs()
-        ks = _normalize_key_list(self.api_key_var.get().strip(), self.api_keys_list)
+        ks = _normalize_key_list(self.api_key_val, self.api_keys_list)
         if not ks:
-            messagebox.showwarning("Chưa có API Key", "Vui lòng bấm nút '⚙ Phiên AI / Key' để nhập Gemini API Key trước khi soát lỗi Online.")
-            self.open_ai_config_dialog()
+            QMessageBox.warning(self, "Chưa có API Key", "Vui lòng bấm '⚙ Phiên AI / Key' để nhập Gemini API Key.")
+            AIConfigDialog(self).exec()
             return
-
-        dxf_p = self.dxf_var.get().strip()
-        dxf_list = [p.strip() for p in dxf_p.split(";") if p.strip() and os.path.exists(p.strip())]
+        dxf_list = [p.strip() for p in self.dxf_edit.text().split(";") if p.strip() and os.path.exists(p.strip())]
         comps_ready = self._all_cad_components
         if not comps_ready and not dxf_list:
-            messagebox.showwarning("Chưa có dữ liệu", "Vui lòng chọn file CAD (.dwg / .dxf) hoặc nạp dữ liệu vào bảng trước.")
+            QMessageBox.warning(self, "Chưa có dữ liệu", "Vui lòng chọn file CAD hoặc nạp dữ liệu vào bảng trước.")
             return
+        mdl, t_lvl = self.ai_model_val or "gemini-3.0-flash", self.thinking_level_val or "high"
+        extra_p, fast_m = self.extra_prompt_edit.text().strip(), self.fast_mode_chk.isChecked()
+        self.ai_audit_btn.setEnabled(False)
+        self.log(f"[AI Soát lỗi] Đang gửi bảng sang {mdl}...")
 
-        mdl = self.ai_model_var.get().strip() or "gemini-3.0-flash"
-        t_lvl = self.thinking_level_var.get().strip() or "high"
-        extra_p = self.extra_prompt_var.get().strip()
-        fast_m = bool(self.fast_mode_var.get())
-
-        self.ai_audit_btn.configure(state="disabled")
-        self.log(f"[AI Soát lỗi] Đang gửi bảng sang {mdl} ({len(ks)} key dự phòng, mức={t_lvl})...")
-
-        def _online_worker():
+        def _w():
             try:
                 if comps_ready:
                     src_p = dxf_list[0] if dxf_list else "Bang_Thong_Ke_CAD.dxf"
-                    report, fixes, r_lookup = analyze_dxf_online_with_key(
-                        api_key=ks[0], dxf_path=src_p, components=comps_ready,
-                        extra_prompt=extra_p, fast_mode=fast_m, model=mdl,
-                        thinking_level=t_lvl, backup_keys=ks[1:], log_fn=self.log
+                    rep, fixes, r_lookup = analyze_dxf_online_with_key(
+                        api_key=ks[0], dxf_path=src_p, components=comps_ready, extra_prompt=extra_p,
+                        fast_mode=fast_m, model=mdl, thinking_level=t_lvl, backup_keys=ks[1:], log_fn=self.log
                     )
                 else:
                     real_p = convert_dwg_to_dxf(dxf_list[0], log_fn=self.log) if dxf_list[0].lower().endswith(".dwg") else dxf_list[0]
-                    comps = link_rebar_by_sh(parse_dxf_components(real_p), mode=("link_all" if self.link_sh_var.get() else "none"))
-                    report, fixes, r_lookup = analyze_dxf_online_with_key(
-                        api_key=ks[0], dxf_path=real_p, components=comps,
-                        extra_prompt=extra_p, fast_mode=fast_m, model=mdl,
-                        thinking_level=t_lvl, backup_keys=ks[1:], log_fn=self.log
+                    comps = link_rebar_by_sh(parse_dxf_components(real_p), mode=("link_all" if self.link_sh_chk.isChecked() else "none"))
+                    rep, fixes, r_lookup = analyze_dxf_online_with_key(
+                        api_key=ks[0], dxf_path=real_p, components=comps, extra_prompt=extra_p,
+                        fast_mode=fast_m, model=mdl, thinking_level=t_lvl, backup_keys=ks[1:], log_fn=self.log
                     )
-                if report or fixes:
-                    self.root.after(0, lambda r=report, m=mdl, f=fixes, rl=r_lookup: self._show_ai_report_window(r, m, f, rl))
+                if rep or fixes:
+                    self.signals.ai_report.emit(rep, mdl, fixes, r_lookup)
             except Exception as exc:
-                self.log(f"[LỖI AI SOÁT LỖI] {exc}")
-                self.root.after(0, lambda e=exc: messagebox.showerror("Lỗi AI Online", str(e)))
+                self.signals.ai_error.emit(str(exc))
             finally:
-                def _sync_after():
-                    latest_cfg = load_ai_config()
-                    if latest_cfg.get("model"):
-                        self.ai_model_var.set(latest_cfg["model"])
-                    if latest_cfg.get("models_cache"):
-                        self.models_cache = list(latest_cfg["models_cache"])
-                    self._refresh_ai_status_badge()
-                    self.ai_audit_btn.configure(state="normal")
-                self.root.after(0, _sync_after)
+                self.signals.ai_finished.emit()
 
-        threading.Thread(target=_online_worker, daemon=True).start()
+        threading.Thread(target=_w, daemon=True).start()
+
+    def _on_ai_finished(self):
+        latest_cfg = load_ai_config()
+        if latest_cfg.get("model"):
+            self.ai_model_val = latest_cfg["model"]
+        self._refresh_ai_status_badge()
+        self.ai_audit_btn.setEnabled(True)
+
+    # ---- Export Excel (WYSIWYG Sort) ----
+    def _build_ordered_rows_for_export(self, filtered_only: bool = False):
+        if filtered_only:
+            rows = []
+            for r_idx in range(self.preview_table.rowCount()):
+                ref = self._row_index_map[r_idx]
+                if ref is not None:
+                    c_idx, i_idx = ref
+                    rows.append((self._all_cad_components[c_idx], self._all_cad_components[c_idx]["items"][i_idx]))
+            return rows
+
+        all_cnt = sum(len(c.get("items", [])) for c in self._all_cad_components)
+        if self.preview_table.rowCount() == all_cnt and all_cnt > 0:
+            return [
+                (self._all_cad_components[ref[0]], self._all_cad_components[ref[0]]["items"][ref[1]])
+                for ref in self._row_index_map if ref is not None
+            ]
+
+        rows = [
+            (c, int(c.get("sl", 1) or 1), it, (c_idx, i_idx))
+            for c_idx, c in enumerate(self._all_cad_components)
+            for i_idx, it in enumerate(c.get("items", []))
+        ]
+        cid = self._det_sort_state.get("col")
+        if cid:
+            rev = bool(self._det_sort_state.get("rev", False))
+            is_num = cid in self._det_numeric_cols
+            rows.sort(key=lambda tup: _tree_sort_key(self._cell_val_for_sort(*tup, cid), is_numeric=is_num), reverse=rev)
+        return [(c, it) for c, _, it, _ in rows]
 
     def start_export(self, filtered_only: bool = False):
-        dxf_p = self.dxf_var.get().strip()
-        out_p = self.out_var.get().strip()
-        dxf_list = [p.strip() for p in dxf_p.split(";") if p.strip()]
-
+        out_p = self.out_edit.text().strip()
+        dxf_list = [p.strip() for p in self.dxf_edit.text().split(";") if p.strip()]
         if not out_p:
-            messagebox.showwarning("Thiếu đường dẫn lưu", "Vui lòng chọn nơi lưu file .XLSX.")
+            QMessageBox.warning(self, "Thiếu đường dẫn lưu", "Vui lòng chọn nơi lưu file .XLSX.")
             return
         try:
-            stock_mm = int(self.stock_var.get().strip())
-            reuse_mm = int(self.reuse_var.get().strip())
+            stock_mm = int(self.stock_edit.text().strip())
+            reuse_mm = int(self.reuse_edit.text().strip())
         except ValueError:
-            messagebox.showerror("Sai tham số", "Chiều dài cây gốc và ngưỡng tận dụng phải là số nguyên (mm).")
+            QMessageBox.critical(self, "Sai tham số", "Chiều dài cây gốc và ngưỡng tận dụng phải là số nguyên (mm).")
             return
 
         ordered_rows_exp = None
         if self._all_cad_components:
             ordered_rows_exp = self._build_ordered_rows_for_export(filtered_only=filtered_only)
             if not ordered_rows_exp:
-                messagebox.showwarning("Không có dòng lọc", "Bộ lọc hiện tại không có dòng nào để xuất.")
+                QMessageBox.warning(self, "Không có dòng lọc", "Bộ lọc hiện tại không có dòng nào để xuất.")
                 return
-            if self._det_sort_state.get("col"):
-                col_lbl = self._det_col_headers.get(self._det_sort_state["col"], self._det_sort_state["col"])
-                dir_lbl = "Giảm dần ▼" if self._det_sort_state.get("rev") else "Tăng dần ▲"
-                self.log(f"[Xuất Excel] Giữ nguyên đúng thứ tự từng dòng đang sort theo '{col_lbl}' ({dir_lbl}).")
         elif not dxf_list or not all(os.path.exists(p) for p in dxf_list):
-            messagebox.showwarning("Thiếu file bản vẽ", "Vui lòng chọn file bản vẽ .DWG / .DXF hợp lệ hoặc mở file JSON / Excel.")
+            QMessageBox.warning(self, "Thiếu file bản vẽ", "Vui lòng chọn file .DWG / .DXF hoặc mở file JSON / Excel.")
             return
 
         src_lbl = dxf_list[0] if dxf_list else os.path.basename(out_p)
-        sep_coil = bool(self.separate_coil_var.get())
+        sep_coil = self.separate_coil_chk.isChecked()
         sp_mode = self._get_splice_mode_code()
-        self.run_btn.configure(state="disabled")
-        self.export_filtered_btn.configure(state="disabled")
-        threading.Thread(
-            target=self._worker,
-            args=(dxf_list, out_p, stock_mm, reuse_mm, self.link_sh_var.get(), sep_coil, sp_mode, ordered_rows_exp, src_lbl),
-            daemon=True,
-        ).start()
+        link_sh = self.link_sh_chk.isChecked()
+        self.run_btn.setEnabled(False)
+        self.export_filtered_btn.setEnabled(False)
 
-    def _worker(self, dxf_list, out_p, stock_mm, reuse_mm, link_sh=True, sep_coil=True, sp_mode="lap_40d", ordered_rows_exp=None, src_lbl=""):
+        def _w():
+            try:
+                if ordered_rows_exp is not None:
+                    export_components_to_workbook(
+                        components=None, source_label=src_lbl, out_xlsx_path=out_p, stock_mm=stock_mm,
+                        reuse_min_mm=reuse_mm, separate_coil=sep_coil, coil_waste_pct=1.5,
+                        splice_mode=sp_mode, ordered_rows=ordered_rows_exp, log_fn=self.log
+                    )
+                else:
+                    export_multiple_dxf_workbook(
+                        dxf_list, out_p, stock_mm=stock_mm, reuse_min_mm=reuse_mm,
+                        link_mode=("link_all" if link_sh else "none"), separate_coil=sep_coil,
+                        coil_waste_pct=1.5, splice_mode=sp_mode, log_fn=self.log
+                    )
+                self.signals.export_done.emit(out_p)
+            except Exception as exc:
+                self.signals.export_error.emit(str(exc))
+
+        threading.Thread(target=_w, daemon=True).start()
+
+    def _on_export_done(self, out_p):
+        self.run_btn.setEnabled(True)
+        self.export_filtered_btn.setEnabled(True)
+        QMessageBox.information(self, "Hoàn tất", f"Đã xuất file Excel thành công:\n{out_p}")
+
+    def _on_export_error(self, err):
+        self.run_btn.setEnabled(True)
+        self.export_filtered_btn.setEnabled(True)
+        self.log(f"[LỖI] {err}")
+        QMessageBox.critical(self, "Lỗi xử lý", err)
+
+    # ---- Auto-Update ----
+    def _startup_auto_check_update(self):
+        cfg = load_update_config()
+        self.update_cfg = cfg
+        if not cfg.get("auto_check_update") or not cfg.get("github_repo"):
+            return
+
+        def _w():
+            try:
+                info = check_github_update(cfg, timeout=12)
+                if info.get("has_update"):
+                    self.signals.update_found.emit(info)
+            except Exception:
+                pass
+
+        threading.Thread(target=_w, daemon=True).start()
+
+    def _on_startup_update_found(self, info):
+        self._pending_update_info = info
+        r_ver = info.get("remote_version", "")
+        self.update_btn.setText(f"🔄 Có bản v{r_ver}!")
+        self.update_btn.setObjectName("UpdateGreenBtn")
+        self.update_btn.style().unpolish(self.update_btn)
+        self.update_btn.style().polish(self.update_btn)
+        self.log(f"[Auto-Update] Phát hiện bản mới v{r_ver} trên GitHub (hiện tại v{APP_VERSION}).")
+        msg = f"Đã có phiên bản mới v{r_ver} trên GitHub (hiện tại: v{APP_VERSION}).\nBạn có muốn cập nhật và khởi động lại App ngay bây giờ không?"
+        if QMessageBox.question(self, "Có bản cập nhật mới!", msg) == QMessageBox.Yes:
+            self._run_apply_update(info, self.update_cfg)
+
+    def _run_apply_update(self, info, cfg):
+        def _w():
+            try:
+                mode, target_p, helper_bat = apply_github_update(info, cfg, log_fn=self.log)
+                self.signals.update_applied.emit(mode, target_p, helper_bat, str(info.get("remote_version", "")))
+            except Exception as exc:
+                self.signals.update_error.emit(str(exc))
+
+        threading.Thread(target=_w, daemon=True).start()
+
+    def _on_update_applied(self, mode, target_p, helper_bat, r_ver):
+        QMessageBox.information(self, "Cập nhật thành công!", f"Đã nâng cấp lên v{r_ver}!\nApp sẽ khởi động lại ngay.")
+        self._restart_app_after_update(mode, target_p, helper_bat)
+
+    def _restart_app_after_update(self, mode: str, target_path: str, helper_bat: str = ""):
         try:
-            if ordered_rows_exp is not None:
-                export_components_to_workbook(
-                    components=None,
-                    source_label=src_lbl,
-                    out_xlsx_path=out_p,
-                    stock_mm=stock_mm,
-                    reuse_min_mm=reuse_mm,
-                    separate_coil=sep_coil,
-                    coil_waste_pct=1.5,
-                    splice_mode=sp_mode,
-                    ordered_rows=ordered_rows_exp,
-                    log_fn=self.log,
-                )
+            if mode == "exe" and helper_bat and os.path.exists(helper_bat):
+                subprocess.Popen(["cmd", "/c", helper_bat], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             else:
-                if isinstance(dxf_list, str):
-                    dxf_list = [p.strip() for p in dxf_list.split(";") if p.strip()]
-                export_multiple_dxf_workbook(
-                    dxf_list,
-                    out_p,
-                    stock_mm=stock_mm,
-                    reuse_min_mm=reuse_mm,
-                    link_mode=("link_all" if link_sh else "none"),
-                    separate_coil=sep_coil,
-                    coil_waste_pct=1.5,
-                    splice_mode=sp_mode,
-                    log_fn=self.log,
-                )
-            self.root.after(0, lambda: messagebox.showinfo("Hoàn tất", f"Đã xuất file Excel thành công:\n{out_p}"))
+                subprocess.Popen([sys.executable, target_path])
         except Exception as exc:
-            self.log(f"[LỖI] {exc}")
-            self.root.after(0, lambda e=exc: messagebox.showerror("Lỗi xử lý", str(e)))
-        finally:
-            self.root.after(0, lambda: self.run_btn.configure(state="normal"))
-            self.root.after(0, lambda: self.export_filtered_btn.configure(state="normal"))
+            QMessageBox.critical(self, "Lỗi khởi động lại", f"Đã cập nhật xong nhưng không tự mở lại được:\n{exc}")
+            return
+        QApplication.quit()
 
 
 if __name__ == "__main__":
@@ -6556,6 +6161,8 @@ if __name__ == "__main__":
         out_xlsx = sys.argv[2] if len(sys.argv) >= 3 else f"Thong_ke_thep_{os.path.splitext(os.path.basename(in_dxf))[0]}.xlsx"
         export_rebar_workbook(in_dxf, out_xlsx)
     else:
-        root = tk.Tk()
-        app = RebarApp(root)
-        root.mainloop()
+        qt_app = QApplication(sys.argv)
+        apply_forced_light_palette(qt_app)
+        win = RebarApp()
+        win.show()
+        sys.exit(qt_app.exec())
