@@ -37,7 +37,7 @@ from openpyxl.drawing.xdr import XDRPositiveSize2D
 from openpyxl.chart import BarChart, Reference
 
 
-APP_VERSION = "5.34"
+APP_VERSION = "5.35"
 
 
 # ==============================================================================
@@ -5144,6 +5144,7 @@ class RebarApp(QMainWindow):
             ("🔗 Gộp trùng", "PurpleBtn", self.merge_duplicate_rows),
             ("✏ Sửa dòng", "BlueBtn", self.edit_selected_row_dialog),
             ("✏ Đổi tên CK", "TealBtn", self.rename_selected_component),
+            ("📦 Nhóm lại CK", "PurpleBtn", self.group_components_dialog),
             ("🔢 Đổi SL CK", "PrimaryBtn", self.change_selected_sl_ck),
             ("🗑 Xóa dòng", "DangerBtn", self.delete_selected_row),
             ("✖ Xóa ALL", "DarkDangerBtn", self.clear_all_rows),
@@ -5332,6 +5333,7 @@ class RebarApp(QMainWindow):
             ("Ctrl+Shift+Q", self.change_selected_sl_ck),
             ("Ctrl+D", self.duplicate_selected_row),
             ("Ctrl+G", self.merge_duplicate_rows),
+            ("Ctrl+Shift+G", self.group_components_dialog),
             ("Ctrl+M", self.zoom_selected_bar_live),
             ("Ctrl+W", lambda: self.only_warn_chk.setChecked(not self.only_warn_chk.isChecked())),
             ("Ctrl+1", lambda: self.check_nb.setCurrentIndex(0)),
@@ -5680,6 +5682,7 @@ class RebarApp(QMainWindow):
         menu = QMenu(self)
         menu.addAction("🎯 Zoom thẳng AutoCAD (F3)", self.zoom_selected_bar_live)
         menu.addAction("✏ Sửa dòng này... (F2)", self.edit_selected_row_dialog)
+        menu.addAction("📦 Nhóm các dòng đã chọn vào 1 CK (Ctrl+Shift+G)", self.group_components_dialog)
         menu.addAction("📋 Nhân đôi dòng (Ctrl+D)", self.duplicate_selected_row)
         menu.addSeparator()
         menu.addAction("🗑 Xóa dòng (Delete)", self.delete_selected_row)
@@ -5767,6 +5770,108 @@ class RebarApp(QMainWindow):
             comp["beam_code"] = new_name.strip().split("(")[0].strip()
             self.refresh_cad_check_views()
             self.log(f"[Chỉnh sửa] Đổi tên '{old_name}' -> '{comp['disp_name']}'.")
+
+    def group_components_dialog(self):
+        if not self._all_cad_components:
+            QMessageBox.information(self, "Trống", "Chưa có dữ liệu để nhóm cấu kiện.")
+            return
+
+        rows = sorted({idx.row() for idx in self.preview_table.selectionModel().selectedRows()})
+        refs = [self._row_index_map[r] for r in rows if 0 <= r < len(self._row_index_map) and self._row_index_map[r]]
+
+        # Trường hợp 1: Đang chọn từ 2 dòng trở lên -> Gom các dòng đã chọn vào 1 Cấu kiện chung
+        if len(refs) >= 2:
+            c0_idx, _ = refs[0]
+            base_c = self._all_cad_components[c0_idx]
+            default_name = base_c.get("disp_name", "CK1 (SL=1)")
+            new_name, ok = QInputDialog.getText(
+                self, "Nhóm các dòng đã chọn",
+                f"Nhập tên Cấu kiện chung cho {len(refs)} dòng đã chọn:",
+                text=default_name,
+            )
+            if not ok or not new_name.strip():
+                return
+            new_name = new_name.strip()
+            new_sl, ok_sl = QInputDialog.getInt(
+                self, "Số lượng Cấu kiện",
+                f"Nhập SL Cấu kiện cho '{new_name}':",
+                value=int(base_c.get("sl", 1) or 1), minValue=1,
+            )
+            if not ok_sl:
+                return
+
+            moved_items = []
+            for c_idx, i_idx in sorted(refs, reverse=True):
+                if 0 <= c_idx < len(self._all_cad_components):
+                    items = self._all_cad_components[c_idx].get("items", [])
+                    if 0 <= i_idx < len(items):
+                        moved_items.append(items.pop(i_idx))
+            moved_items.reverse()
+
+            self._all_cad_components = [c for c in self._all_cad_components if c.get("items")]
+            target_c = next((c for c in self._all_cad_components if c.get("disp_name") == new_name), None)
+            if target_c is not None:
+                target_c["sl"] = int(new_sl)
+                target_c["items"].extend(moved_items)
+            else:
+                self._all_cad_components.append({
+                    "disp_name": new_name,
+                    "beam_code": new_name.split("(")[0].strip(),
+                    "sl": int(new_sl),
+                    "items": moved_items,
+                })
+
+            if self.link_sh_chk.isChecked():
+                self._all_cad_components = link_rebar_by_sh(self._all_cad_components, mode="link_all")
+
+            self._update_dia_combobox()
+            self.refresh_cad_check_views()
+            self.log(f"[Nhóm cấu kiện] Đã gom {len(moved_items)} dòng vào '{new_name}' (SL={new_sl}).")
+            return
+
+        # Trường hợp 2: Chưa chọn nhiều dòng -> Tự động nhóm các cấu kiện cùng Nhóm / Mã dầm (bỏ tag nguồn/tách đoạn)
+        before_cnt = len(self._all_cad_components)
+        grouped = {}
+        order_keys = []
+        for comp in self._all_cad_components:
+            b_code = str(comp.get("beam_code") or "").strip()
+            disp_n = str(comp.get("disp_name") or "").strip()
+            clean_key = (b_code or re.sub(r"\s*\[[^\]]+\]\s*$", "", disp_n).split("(")[0].strip()).upper()
+            if clean_key not in grouped:
+                clean_disp = re.sub(r"\s*\[[^\]]+\]\s*$", "", disp_n).strip() or b_code
+                grouped[clean_key] = {
+                    "disp_name": clean_disp,
+                    "beam_code": b_code or clean_disp.split("(")[0].strip(),
+                    "sl": int(comp.get("sl", 1) or 1),
+                    "items": list(comp.get("items", [])),
+                }
+                order_keys.append(clean_key)
+            else:
+                grouped[clean_key]["items"].extend(comp.get("items", []))
+
+        after_cnt = len(order_keys)
+        if after_cnt == before_cnt:
+            QMessageBox.information(
+                self, "Không có cấu kiện cần gộp",
+                "Các cấu kiện hiện tại đã tách biệt theo từng Nhóm / Mã dầm.\n"
+                "Mẹo: Bạn có thể bôi đen nhiều dòng bất kỳ trên bảng rồi bấm '📦 Nhóm lại CK' để gom thủ công vào 1 cấu kiện!",
+            )
+            return
+
+        if QMessageBox.question(
+            self, "Xác nhận nhóm lại cấu kiện",
+            f"Tự động gộp các cấu kiện cùng Nhóm / Mã dầm:\n"
+            f"Từ {before_cnt} cấu kiện -> còn {after_cnt} cấu kiện?\n\n"
+            "(Mẹo: Để gom thủ công các dòng tùy chọn, hãy bôi đen nhiều dòng rồi bấm lại nút này)",
+        ) != QMessageBox.Yes:
+            return
+
+        self._all_cad_components = [grouped[k] for k in order_keys]
+        if self.link_sh_chk.isChecked():
+            self._all_cad_components = link_rebar_by_sh(self._all_cad_components, mode="link_all")
+        self._update_dia_combobox()
+        self.refresh_cad_check_views()
+        self.log(f"[Nhóm cấu kiện] Đã tự động gộp {before_cnt} -> {after_cnt} cấu kiện.")
 
     def change_selected_sl_ck(self):
         ref = self._get_selected_row_ref()
