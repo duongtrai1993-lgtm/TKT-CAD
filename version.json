@@ -1,6 +1,6 @@
 {
-  "version": "5.40",
+  "version": "5.41",
   "download_url": "https://raw.githubusercontent.com/duongtrai1993-lgtm/TKT-CAD/main/app_thong_ke_thep.py",
   "exe_url": "",
-  "changelog": "v5.40: Mac dinh dung thu 1 ngay & giu nut Cap nhat trong Gioi thieu"
+  "changelog": "v5.41: Ho tro them API Key ChatGPT (OpenAI) & Claude (Anthropic)"
 }
