@@ -1,6 +1,6 @@
 {
-  "version": "5.33",
+  "version": "5.34",
   "download_url": "https://raw.githubusercontent.com/duongtrai1993-lgtm/TKT-CAD/main/app_thong_ke_thep.py",
   "exe_url": "",
-  "changelog": "v5.33: Toi uu hien thi Treeview & nut thu gon nhat ky"
+  "changelog": "v5.34: Nang cap giao dien PySide6 (giu nguyen 100% chuc nang & phim tat)"
 }
