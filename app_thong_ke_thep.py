@@ -37,7 +37,137 @@ from openpyxl.drawing.xdr import XDRPositiveSize2D
 from openpyxl.chart import BarChart, Reference
 
 
-APP_VERSION = "5.37"
+APP_VERSION = "5.38"
+TRIAL_DAYS = 30
+AUTHOR_INFO = {
+    "author": "Dương Trải (TKT-CAD)",
+    "phone": "Liên hệ qua Zalo/SĐT của bạn",
+    "zalo": "Liên hệ qua Zalo của bạn",
+    "email": "duongtrai1993@gmail.com",
+}
+_LICENSE_SECRET = b"TKT_CAD_PRO_HMAC_2026_SECRET_V1"
+
+
+def get_machine_id() -> str:
+    import hashlib, uuid, platform
+    raw_parts = []
+    if sys.platform.startswith("win"):
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography") as k:
+                val, _ = winreg.QueryValueEx(k, "MachineGuid")
+                if val:
+                    raw_parts.append(str(val))
+        except Exception:
+            pass
+    raw_parts.append(str(uuid.getnode()))
+    raw_parts.append(platform.node() or "PC")
+    digest = hashlib.sha256(("|".join(raw_parts) + "|TKT2026").encode("utf-8")).hexdigest().upper()
+    return f"TKT-{digest[0:4]}-{digest[4:8]}-{digest[8:12]}"
+
+
+def _sign_license_payload(machine_id: str, expiry_str: str) -> str:
+    import hmac, hashlib
+    msg = f"{machine_id.strip().upper()}|{expiry_str.strip().upper()}".encode("utf-8")
+    return hmac.new(_LICENSE_SECRET, msg, hashlib.sha256).hexdigest().upper()[:12]
+
+
+def verify_license_key(key_str: str, machine_id: str = None):
+    import datetime
+    mid = (machine_id or get_machine_id()).strip().upper()
+    k = (key_str or "").strip().upper()
+    # Format: TKTKEY-<TKT-XXXX-XXXX-XXXX>-<EXPIRY>-<SIG12>
+    m = re.match(r"^TKTKEY-(TKT-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4})-(PERMANENT|\d{4}-\d{2}-\d{2})-([0-9A-F]{12})$", k)
+    if not m:
+        return False, "Định dạng License Key không hợp lệ."
+    k_mid, exp_s, sig = m.group(1), m.group(2), m.group(3)
+    if k_mid != mid:
+        return False, "Key này được cấp cho máy khác (không khớp Mã máy)."
+    expected_sig = _sign_license_payload(k_mid, exp_s)
+    if sig != expected_sig:
+        return False, "Mã xác thực (chữ ký) License Key không đúng."
+    if exp_s == "PERMANENT":
+        return True, "Đã kích hoạt (Vĩnh viễn)"
+    try:
+        exp_dt = datetime.date.fromisoformat(exp_s)
+    except Exception:
+        return False, "Ngày hết hạn trong Key không hợp lệ."
+    today = datetime.date.today()
+    if today > exp_dt:
+        return False, f"License Key đã hết hạn vào ngày {exp_dt.strftime('%d/%m/%Y')}."
+    return True, f"Đã kích hoạt (HSD: {exp_dt.strftime('%d/%m/%Y')})"
+
+
+def _get_license_paths():
+    local_app = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    state_dir = os.path.join(local_app, "TKT_CAD_PRO")
+    os.makedirs(state_dir, exist_ok=True)
+    state_file = os.path.join(state_dir, "license_state.json")
+    base_dir = os.path.dirname(os.path.abspath(sys.argv[0] if getattr(sys, "frozen", False) else __file__))
+    key_file = os.path.join(base_dir, "license.key")
+    return state_file, key_file
+
+
+def save_license_key(key_str: str):
+    _, key_file = _get_license_paths()
+    with open(key_file, "w", encoding="utf-8") as f:
+        f.write(key_str.strip())
+
+
+def get_license_status():
+    import json, time, hmac, hashlib
+    mid = get_machine_id()
+    state_file, key_file = _get_license_paths()
+
+    if os.path.exists(key_file):
+        try:
+            with open(key_file, "r", encoding="utf-8") as f:
+                k_val = f.read().strip()
+            ok, msg = verify_license_key(k_val, mid)
+            if ok:
+                return ("activated", msg, 9999, mid)
+        except Exception:
+            pass
+
+    now_ts = int(time.time())
+    first_ts = now_ts
+    last_ts = now_ts
+    loaded_ok = False
+    if os.path.exists(state_file):
+        try:
+            with open(state_file, "r", encoding="utf-8") as f:
+                st = json.load(f)
+            ft = int(st.get("first_ts", 0))
+            lt = int(st.get("last_ts", 0))
+            sig = str(st.get("sig", ""))
+            chk_sig = hmac.new(_LICENSE_SECRET, f"{mid}|{ft}|{lt}".encode("utf-8"), hashlib.sha256).hexdigest()[:16]
+            if ft > 0 and sig == chk_sig:
+                first_ts = ft
+                last_ts = max(lt, now_ts)
+                loaded_ok = True
+        except Exception:
+            pass
+
+    if not loaded_ok or not os.path.exists(state_file):
+        new_sig = hmac.new(_LICENSE_SECRET, f"{mid}|{first_ts}|{last_ts}".encode("utf-8"), hashlib.sha256).hexdigest()[:16]
+        try:
+            with open(state_file, "w", encoding="utf-8") as f:
+                json.dump({"first_ts": first_ts, "last_ts": last_ts, "sig": new_sig}, f)
+        except Exception:
+            pass
+    else:
+        new_sig = hmac.new(_LICENSE_SECRET, f"{mid}|{first_ts}|{last_ts}".encode("utf-8"), hashlib.sha256).hexdigest()[:16]
+        try:
+            with open(state_file, "w", encoding="utf-8") as f:
+                json.dump({"first_ts": first_ts, "last_ts": last_ts, "sig": new_sig}, f)
+        except Exception:
+            pass
+
+    days_used = max(0, int((max(now_ts, last_ts) - first_ts) // 86400))
+    days_left = max(0, TRIAL_DAYS - days_used)
+    if days_left > 0:
+        return ("trial", f"Dùng thử · còn {days_left} ngày", days_left, mid)
+    return ("expired", "Hết hạn dùng thử — Cần kích hoạt bản quyền", 0, mid)
 
 
 # ==============================================================================
@@ -4251,11 +4381,77 @@ class AppSignals(QObject):
     update_error = Signal(str)
 
 
+class LicenseDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Kích hoạt bản quyền — App Thống Kê Cốt Thép CAD PRO")
+        self.setFixedSize(480, 410)
+        self.activated_ok = False
+        st_code, st_msg, _, mid = get_license_status()
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 18, 20, 16)
+        lay.setSpacing(10)
+
+        t1 = QLabel("🔑 Kích hoạt bản quyền phần mềm")
+        t1.setStyleSheet("font-size: 15px; font-weight: 700; color: #1B365D;")
+        lay.addWidget(t1)
+
+        st_col = "#15803D" if st_code == "activated" else ("#4F46E5" if st_code == "trial" else "#DC2626")
+        lbl_st = QLabel(f"Trạng thái hiện tại: {st_msg}")
+        lbl_st.setStyleSheet(f"font-weight: 700; color: {st_col};")
+        lay.addWidget(lbl_st)
+
+        c_mid = QFrame(); c_mid.setObjectName("Card")
+        ml = QHBoxLayout(c_mid)
+        ml.addWidget(QLabel("Mã máy của bạn:"))
+        lbl_mid = QLabel(mid); lbl_mid.setStyleSheet("font-family: Consolas; font-size: 13px; font-weight: 700; color: #1B365D;")
+        ml.addWidget(lbl_mid)
+        ml.addStretch()
+        b_cp = QPushButton("📋 Copy Mã máy")
+        b_cp.setStyleSheet("background-color: #EEF2FF; color: #4F46E5; border: none;")
+        b_cp.clicked.connect(lambda: (QApplication.clipboard().setText(mid), QMessageBox.information(self, "Đã copy", f"Đã copy Mã máy:\n{mid}\nHãy gửi mã này cho tác giả để nhận Key kích hoạt.")))
+        ml.addWidget(b_cp)
+        lay.addWidget(c_mid)
+
+        c_ct = QFrame(); c_ct.setObjectName("Card")
+        cl = QVBoxLayout(c_ct)
+        cl.addWidget(QLabel(f"Tác giả: {AUTHOR_INFO['author']}  |  Zalo/SĐT: {AUTHOR_INFO['phone']}"))
+        cl.addWidget(QLabel(f"Email: {AUTHOR_INFO['email']}"))
+        lay.addWidget(c_ct)
+
+        lay.addWidget(QLabel("Dán License Key vào ô dưới đây:"))
+        self.e_key = QLineEdit()
+        self.e_key.setPlaceholderText("TKTKEY-TKT-XXXX-XXXX-XXXX-...")
+        lay.addWidget(self.e_key)
+
+        bot = QHBoxLayout()
+        bot.addStretch()
+        b_act = QPushButton("✅ Kích hoạt ngay"); b_act.setObjectName("ExcelBtn"); b_act.clicked.connect(self._on_activate)
+        b_cls = QPushButton("Đóng"); b_cls.clicked.connect(self.reject)
+        bot.addWidget(b_act); bot.addWidget(b_cls)
+        lay.addLayout(bot)
+
+    def _on_activate(self):
+        k_val = self.e_key.text().strip()
+        ok, msg = verify_license_key(k_val)
+        if not ok:
+            QMessageBox.critical(self, "Key không hợp lệ", msg)
+            return
+        save_license_key(k_val)
+        self.activated_ok = True
+        QMessageBox.information(self, "Kích hoạt thành công!", f"{msg}\nCảm ơn bạn đã sử dụng phần mềm!")
+        self.accept()
+
+
 class AboutDialog(QDialog):
     def __init__(self, parent=None, on_update_cb=None):
         super().__init__(parent)
         self.setWindowTitle("Giới thiệu")
-        self.setFixedSize(430, 400)
+        self.setFixedSize(450, 450)
+        st_code, st_msg, _, mid = get_license_status()
+        st_col = "#15803D" if st_code == "activated" else ("#4F46E5" if st_code == "trial" else "#DC2626")
+
         lay = QVBoxLayout(self)
         lay.setContentsMargins(22, 18, 22, 18)
         lay.setSpacing(10)
@@ -4281,8 +4477,10 @@ class AboutDialog(QDialog):
         c1.setObjectName("Card")
         c1_lay = QVBoxLayout(c1)
         for k, v, col in [
+            ("Tác giả", AUTHOR_INFO["author"], "#0F172A"),
             ("Phiên bản", f"v{APP_VERSION}", "#0F172A"),
-            ("Thư viện hình KATA", "83 hình dạng chuẩn 1:1", "#0F172A"),
+            ("Trạng thái", st_msg, st_col),
+            ("Mã máy", mid, "#1B365D"),
             ("Kho GitHub", "duongtrai1993-lgtm/TKT-CAD", "#4F46E5"),
         ]:
             row = QHBoxLayout()
@@ -4295,11 +4493,11 @@ class AboutDialog(QDialog):
         c2 = QFrame()
         c2.setObjectName("Card")
         c2_lay = QHBoxLayout(c2)
-        c2_lay.addWidget(QLabel("Link GitHub"))
+        c2_lay.addWidget(QLabel(f"Liên hệ: {AUTHOR_INFO['phone']}"))
         c2_lay.addStretch()
-        btn_cp = QPushButton("Sao chép")
+        btn_cp = QPushButton("Copy Mã máy")
         btn_cp.setStyleSheet("background-color: #EEF2FF; color: #4F46E5; border: none;")
-        btn_cp.clicked.connect(lambda: QApplication.clipboard().setText("https://github.com/duongtrai1993-lgtm/TKT-CAD"))
+        btn_cp.clicked.connect(lambda: QApplication.clipboard().setText(mid))
         c2_lay.addWidget(btn_cp)
         lay.addWidget(c2)
 
@@ -4307,11 +4505,14 @@ class AboutDialog(QDialog):
         bot = QHBoxLayout()
         btn_close = QPushButton("Đóng")
         btn_close.clicked.connect(self.accept)
+        btn_lic = QPushButton("🔑 Kích hoạt Key")
+        btn_lic.clicked.connect(lambda: (self.accept(), LicenseDialog(parent).exec()))
         btn_upd = QPushButton("Cập nhật / Phiên bản")
         btn_upd.setObjectName("PrimaryBtn")
         btn_upd.clicked.connect(lambda: (self.accept(), on_update_cb() if on_update_cb else None))
         bot.addWidget(btn_close)
         bot.addStretch()
+        bot.addWidget(btn_lic)
         bot.addWidget(btn_upd)
         lay.addLayout(bot)
 
@@ -6250,6 +6451,13 @@ class RebarApp(QMainWindow):
         return [(c, it) for c, _, it, _ in rows]
 
     def start_export(self, filtered_only: bool = False):
+        st_code, _, _, _ = get_license_status()
+        if st_code == "expired":
+            dlg = LicenseDialog(self)
+            dlg.exec()
+            if not dlg.activated_ok:
+                return
+
         out_p = self.out_edit.text().strip()
         dxf_list = [p.strip() for p in self.dxf_edit.text().split(";") if p.strip()]
         if not out_p:
