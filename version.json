@@ -1,6 +1,6 @@
 {
-  "version": "5.38",
+  "version": "5.39",
   "download_url": "https://raw.githubusercontent.com/duongtrai1993-lgtm/TKT-CAD/main/app_thong_ke_thep.py",
   "exe_url": "",
-  "changelog": "v5.38: Mac dinh kho duongtrai1993-lgtm/TKT-CAD cho ban EXE & sua chu nut Cap nhat"
+  "changelog": "v5.39: An nut Cap nhat & Kho GitHub khi chay ban dong goi EXE gui khach"
 }
