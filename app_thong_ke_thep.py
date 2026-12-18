@@ -37,7 +37,7 @@ from openpyxl.drawing.xdr import XDRPositiveSize2D
 from openpyxl.chart import BarChart, Reference
 
 
-APP_VERSION = "5.35"
+APP_VERSION = "5.36"
 
 
 # ==============================================================================
@@ -4095,7 +4095,7 @@ from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
     QLabel, QPushButton, QLineEdit, QComboBox, QCheckBox, QRadioButton, QButtonGroup,
     QFrame, QSplitter, QFileDialog, QMessageBox, QTextEdit, QDialog, QHeaderView,
-    QTabWidget, QTableWidget, QTableWidgetItem, QAbstractItemView, QInputDialog, QMenu
+    QTabWidget, QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QAbstractItemView, QInputDialog, QMenu
 )
 
 
@@ -4173,7 +4173,7 @@ QComboBox QAbstractItemView {
     selection-background-color: #DBEAFE;
     selection-color: #1E3A8A;
 }
-QTableWidget {
+QTableWidget, QTreeWidget {
     background-color: #FFFFFF;
     color: #0F172A;
     border: 1px solid #E2E8F0;
@@ -4182,7 +4182,11 @@ QTableWidget {
     font-size: 12px;
     outline: 0;
 }
-QTableWidget::item:selected {
+QTreeWidget::item {
+    color: #0F172A;
+    padding: 3px 2px;
+}
+QTableWidget::item:selected, QTreeWidget::item:selected {
     background-color: #DBEAFE;
     color: #1E3A8A;
 }
@@ -5137,6 +5141,8 @@ class RebarApp(QMainWindow):
         r2.addStretch()
 
         btns = [
+            ("▾ Mở hết", "", lambda: self.preview_tree.expandAll()),
+            ("▸ Gấp hết", "", lambda: self.preview_tree.collapseAll()),
             ("↺ Xóa lọc", "", self.reset_cad_check_filter),
             ("🎯 Zoom CAD", "AmberBtn", self.zoom_selected_bar_live),
             ("➕ Thêm", "ExcelBtn", self.add_new_row_dialog),
@@ -5185,21 +5191,21 @@ class RebarApp(QMainWindow):
             ("ghichu", "Vị trí / Ghi chú", 150, Qt.AlignLeft | Qt.AlignVCenter),
         ]
         self._det_numeric_cols = {"dia", "len_mm", "sl_ck", "sl_1ck", "tong_thanh", "tong_dai", "tong_kl", "coord_x", "coord_y"}
-        self.preview_table = QTableWidget(0, len(self.det_cols))
-        self.preview_table.setHorizontalHeaderLabels([c[1] for c in self.det_cols])
-        self.preview_table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.preview_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.preview_table.setIconSize(QSize(105, 22))
-        self.preview_table.verticalHeader().setDefaultSectionSize(28)
-        self.preview_table.verticalHeader().setVisible(False)
+        self.preview_tree = QTreeWidget()
+        self.preview_tree.setHeaderLabels([c[1] for c in self.det_cols])
+        self.preview_tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.preview_tree.setAlternatingRowColors(True)
+        self.preview_tree.setIconSize(QSize(105, 22))
+        self.preview_tree.setUniformRowHeights(False)
         for idx, (_, _, wpx, _) in enumerate(self.det_cols):
-            self.preview_table.setColumnWidth(idx, wpx)
-        self.preview_table.horizontalHeader().sectionClicked.connect(self._on_click_sort_detail)
-        self.preview_table.itemSelectionChanged.connect(self._on_tree_select)
-        self.preview_table.cellDoubleClicked.connect(lambda _r, _c: self.edit_selected_row_dialog())
-        self.preview_table.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.preview_table.customContextMenuRequested.connect(self._on_table_context_menu)
-        self.check_nb.addTab(self.preview_table, "📋 Bảng Chi Tiết Cốt Thép (Double-click sửa)")
+            self.preview_tree.setColumnWidth(idx, wpx)
+        self.preview_tree.header().setSectionsClickable(True)
+        self.preview_tree.header().sectionClicked.connect(self._on_click_sort_detail)
+        self.preview_tree.itemSelectionChanged.connect(self._on_tree_select)
+        self.preview_tree.itemDoubleClicked.connect(lambda it, _c: self.edit_selected_row_dialog() if isinstance(it.data(0, Qt.UserRole), tuple) and isinstance(it.data(0, Qt.UserRole)[0], int) else None)
+        self.preview_tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.preview_tree.customContextMenuRequested.connect(self._on_table_context_menu)
+        self.check_nb.addTab(self.preview_tree, "📋 Bảng Chi Tiết Cốt Thép (Nhóm theo Cấu kiện)")
 
         # Tab 2: Summary table
         self.sum_cols = [
@@ -5343,9 +5349,9 @@ class RebarApp(QMainWindow):
         for seq, fn in pairs:
             QShortcut(QKeySequence(seq), self, activated=fn)
 
-        QShortcut(QKeySequence("Delete"), self.preview_table, context=Qt.WidgetShortcut, activated=self.delete_selected_row)
-        QShortcut(QKeySequence("Return"), self.preview_table, context=Qt.WidgetShortcut, activated=self.edit_selected_row_dialog)
-        QShortcut(QKeySequence("Insert"), self.preview_table, context=Qt.WidgetShortcut, activated=self.add_new_row_dialog)
+        QShortcut(QKeySequence("Delete"), self.preview_tree, context=Qt.WidgetShortcut, activated=self.delete_selected_row)
+        QShortcut(QKeySequence("Return"), self.preview_tree, context=Qt.WidgetShortcut, activated=self.edit_selected_row_dialog)
+        QShortcut(QKeySequence("Insert"), self.preview_tree, context=Qt.WidgetShortcut, activated=self.add_new_row_dialog)
 
     # ---- Helpers ----
     def log(self, msg: str):
@@ -5506,52 +5512,110 @@ class RebarApp(QMainWindow):
             is_num = cid in self._det_numeric_cols
             flat.sort(key=lambda tup: _tree_sort_key(self._cell_val_for_sort(*tup, cid), is_numeric=is_num), reverse=rev)
 
-        self.preview_table.setRowCount(len(flat))
-        self._row_index_map = [None] * len(flat)
+        self.preview_tree.clear()
+        self._row_index_map = []
         tot_bars, tot_m, tot_kg = 0, 0.0, 0.0
+        tot_rows_shown = 0
         grouped_sum = defaultdict(lambda: {"nhom": "", "count": 0, "bars": 0, "m": 0.0, "kg": 0.0})
 
-        for r_idx, (comp, sl_ck, it, ref_key) in enumerate(flat):
-            self._row_index_map[r_idx] = ref_key
-            sh_v = str(it.get("sh", ""))
-            stype_v = str(it.get("stype", "straight"))
-            dims_s = " + ".join(f"{k}={v}" for k, v in (it.get("dims") or {}).items())
-            dia_v = int(it.get("dia", 0) or 0)
-            len_v = int(it.get("L", 0) or 0)
-            cnt_1ck = int(it.get("cnt_per_ck", 1) or 1)
-            bars_v = sl_ck * cnt_1ck
-            m_v = len_v * bars_v / 1000.0
-            kg_v = m_v * (math.pi * (dia_v ** 2) / 4.0 * 0.00785)
-            x_v = float(it.get("x", 0.0) or 0.0)
-            y_v = float(it.get("y", 0.0) or 0.0)
+        sort_cid = self._det_sort_state.get("col")
+        sort_rev = bool(self._det_sort_state.get("rev", False))
+        sort_is_num = sort_cid in self._det_numeric_cols if sort_cid else False
 
-            tot_bars += bars_v; tot_m += m_v; tot_kg += kg_v
-            w_info = self._warnings_map.get(ref_key)
-            warn_txt = w_info[1] if w_info else ""
-            row_bg = QBrush(QColor("#FEE2E2" if (w_info and w_info[0] == "err") else ("#FEF3C7" if w_info else ("#F8FAFC" if r_idx % 2 == 1 else "#FFFFFF"))))
-            row_fg = QBrush(QColor("#991B1B" if (w_info and w_info[0] == "err") else ("#92400E" if w_info else "#0F172A")))
+        comp_entries = []
+        for comp in self._filtered_cad_components:
+            sl_ck = int(comp.get("sl", 1) or 1)
+            refs = comp.get("_refs", [])
+            children_tups = []
+            c_bars, c_m, c_kg = 0, 0.0, 0.0
+            for idx_local, it in enumerate(comp.get("items", [])):
+                ref_key = refs[idx_local] if idx_local < len(refs) else None
+                dia_v = int(it.get("dia", 0) or 0)
+                len_v = int(it.get("L", 0) or 0)
+                cnt_1ck = int(it.get("cnt_per_ck", 1) or 1)
+                bars_v = sl_ck * cnt_1ck
+                m_v = len_v * bars_v / 1000.0
+                kg_v = m_v * (math.pi * (dia_v ** 2) / 4.0 * 0.00785)
+                c_bars += bars_v; c_m += m_v; c_kg += kg_v
+                children_tups.append((comp, sl_ck, it, ref_key))
+            if sort_cid:
+                children_tups.sort(key=lambda tup: _tree_sort_key(self._cell_val_for_sort(*tup, sort_cid), is_numeric=sort_is_num), reverse=sort_rev)
+            comp_entries.append((comp, sl_ck, c_bars, c_m, c_kg, children_tups))
 
-            vals = [
-                comp.get("beam_code", ""), comp.get("disp_name", ""), sh_v, stype_v, dims_s,
-                str(dia_v), f"{len_v:,}", str(sl_ck), str(cnt_1ck), f"{bars_v:,}",
-                f"{m_v:,.2f}", f"{kg_v:,.2f}", f"{x_v:.1f}", f"{y_v:.1f}", warn_txt, it.get("note", "")
+        if sort_cid in ("nhom", "caukien", "sl_ck", "tong_thanh", "tong_dai", "tong_kl"):
+            def _grp_key(entry):
+                c_obj, sl_ck, cb, cm, ckg, _ = entry
+                mp = {"nhom": c_obj.get("beam_code", ""), "caukien": c_obj.get("disp_name", ""),
+                      "sl_ck": str(sl_ck), "tong_thanh": str(cb), "tong_dai": f"{cm:.4f}", "tong_kl": f"{ckg:.4f}"}
+                return _tree_sort_key(mp.get(sort_cid, ""), is_numeric=sort_is_num)
+            comp_entries.sort(key=_grp_key, reverse=sort_rev)
+
+        f_grp = QFont("Segoe UI", 9, QFont.Bold)
+        grp_bg = QBrush(QColor("#EFF6FF"))
+        grp_fg = QBrush(QColor("#1B365D"))
+
+        for comp, sl_ck, c_bars, c_m, c_kg, children_tups in comp_entries:
+            first_c_idx = children_tups[0][3][0] if (children_tups and children_tups[0][3]) else 0
+            grp_vals = [
+                comp.get("beam_code", ""),
+                f"{comp.get('disp_name', '')} ({len(children_tups)} mục)",
+                "", "", "", "", "", str(sl_ck), "",
+                f"{c_bars:,}", f"{c_m:,.2f}", f"{c_kg:,.2f}",
+                "", "", "", ""
             ]
-            for c_i, val in enumerate(vals):
-                item_w = QTableWidgetItem("" if c_i == 3 else val)
-                if c_i == 3:
-                    item_w.setIcon(QIcon(self._get_shape_pixmap(stype_v)))
-                    item_w.setToolTip(stype_v)
-                item_w.setTextAlignment(int(self.det_cols[c_i][3]))
-                item_w.setBackground(row_bg)
-                item_w.setForeground(row_fg)
-                self.preview_table.setItem(r_idx, c_i, item_w)
+            parent_item = QTreeWidgetItem(grp_vals)
+            parent_item.setData(0, Qt.UserRole, ("group", first_c_idx))
+            for c_i in range(len(self.det_cols)):
+                parent_item.setFont(c_i, f_grp)
+                parent_item.setBackground(c_i, grp_bg)
+                parent_item.setForeground(c_i, grp_fg)
+                parent_item.setTextAlignment(c_i, int(self.det_cols[c_i][3]))
 
-            gkey = (comp.get("disp_name", ""), dia_v)
-            grouped_sum[gkey]["nhom"] = comp.get("beam_code", "")
-            grouped_sum[gkey]["count"] += 1
-            grouped_sum[gkey]["bars"] += bars_v
-            grouped_sum[gkey]["m"] += m_v
-            grouped_sum[gkey]["kg"] += kg_v
+            for r_local, (comp, sl_ck, it, ref_key) in enumerate(children_tups):
+                tot_rows_shown += 1
+                self._row_index_map.append(ref_key)
+                sh_v = str(it.get("sh", ""))
+                stype_v = str(it.get("stype", "straight"))
+                dims_s = " + ".join(f"{k}={v}" for k, v in (it.get("dims") or {}).items())
+                dia_v = int(it.get("dia", 0) or 0)
+                len_v = int(it.get("L", 0) or 0)
+                cnt_1ck = int(it.get("cnt_per_ck", 1) or 1)
+                bars_v = sl_ck * cnt_1ck
+                m_v = len_v * bars_v / 1000.0
+                kg_v = m_v * (math.pi * (dia_v ** 2) / 4.0 * 0.00785)
+                x_v = float(it.get("x", 0.0) or 0.0)
+                y_v = float(it.get("y", 0.0) or 0.0)
+
+                tot_bars += bars_v; tot_m += m_v; tot_kg += kg_v
+                w_info = self._warnings_map.get(ref_key)
+                warn_txt = w_info[1] if w_info else ""
+                row_bg = QBrush(QColor("#FEE2E2" if (w_info and w_info[0] == "err") else ("#FEF3C7" if w_info else ("#F8FAFC" if r_local % 2 == 1 else "#FFFFFF"))))
+                row_fg = QBrush(QColor("#991B1B" if (w_info and w_info[0] == "err") else ("#92400E" if w_info else "#0F172A")))
+
+                vals = [
+                    comp.get("beam_code", ""), comp.get("disp_name", ""), sh_v, "", dims_s,
+                    str(dia_v), f"{len_v:,}", str(sl_ck), str(cnt_1ck), f"{bars_v:,}",
+                    f"{m_v:,.2f}", f"{kg_v:,.2f}", f"{x_v:.1f}", f"{y_v:.1f}", warn_txt, it.get("note", "")
+                ]
+                child_item = QTreeWidgetItem(vals)
+                child_item.setData(0, Qt.UserRole, ref_key)
+                child_item.setIcon(3, QIcon(self._get_shape_pixmap(stype_v)))
+                child_item.setToolTip(3, stype_v)
+                for c_i in range(len(self.det_cols)):
+                    child_item.setTextAlignment(c_i, int(self.det_cols[c_i][3]))
+                    child_item.setBackground(c_i, row_bg)
+                    child_item.setForeground(c_i, row_fg)
+                parent_item.addChild(child_item)
+
+                gkey = (comp.get("disp_name", ""), dia_v)
+                grouped_sum[gkey]["nhom"] = comp.get("beam_code", "")
+                grouped_sum[gkey]["count"] += 1
+                grouped_sum[gkey]["bars"] += bars_v
+                grouped_sum[gkey]["m"] += m_v
+                grouped_sum[gkey]["kg"] += kg_v
+
+            self.preview_tree.addTopLevelItem(parent_item)
+            parent_item.setExpanded(True)
 
         sum_rows = sorted(grouped_sum.items())
         if self._sum_sort_state.get("col"):
@@ -5571,10 +5635,10 @@ class RebarApp(QMainWindow):
         all_rows_cnt = sum(len(c.get("items", [])) for c in self._all_cad_components)
         warn_badge = f" | ⚠ Cảnh báo: {warn_cnt}" if warn_cnt > 0 else " | ✓ Không lỗi"
         self.chk_summary_lbl.setText(
-            f"Hiển thị: {len(flat)}/{all_rows_cnt} dòng | Tổng thanh: {tot_bars:,} | "
+            f"Hiển thị: {tot_rows_shown}/{all_rows_cnt} dòng ({len(comp_entries)} nhóm CK) | Tổng thanh: {tot_bars:,} | "
             f"Tổng dài: {tot_m:,.2f} m | Tổng KL: {tot_kg:,.2f} kg ({tot_kg/1000.0:,.3f} tấn){warn_badge}"
         )
-        self._update_header_arrows(self.preview_table, self.det_cols, self._det_sort_state)
+        self._update_header_arrows(self.preview_tree, self.det_cols, self._det_sort_state)
         self._update_header_arrows(self.sum_table, self.sum_cols, self._sum_sort_state)
 
     def _cell_val_for_sort(self, comp, sl_ck, it, ref_key, cid):
@@ -5622,7 +5686,10 @@ class RebarApp(QMainWindow):
                 labels.append(f"{htxt} {'▼' if rev else '▲'}")
             else:
                 labels.append(htxt)
-        tbl.setHorizontalHeaderLabels(labels)
+        if hasattr(tbl, "setHeaderLabels"):
+            tbl.setHeaderLabels(labels)
+        else:
+            tbl.setHorizontalHeaderLabels(labels)
 
     def _on_click_sort_detail(self, col_idx):
         cid = self.det_cols[col_idx][0]
@@ -5647,10 +5714,40 @@ class RebarApp(QMainWindow):
         self.refresh_cad_check_views()
 
     def _get_selected_row_ref(self):
-        row = self.preview_table.currentRow()
-        if 0 <= row < len(self._row_index_map):
-            return self._row_index_map[row]
+        it = self.preview_tree.currentItem()
+        if it is None:
+            return None
+        data = it.data(0, Qt.UserRole)
+        if isinstance(data, tuple) and len(data) == 2 and isinstance(data[0], int):
+            return data
         return None
+
+    def _get_selected_comp_idx(self):
+        it = self.preview_tree.currentItem()
+        if it is None:
+            return None
+        data = it.data(0, Qt.UserRole)
+        if isinstance(data, tuple) and len(data) == 2:
+            if data[0] == "group":
+                return data[1]
+            if isinstance(data[0], int):
+                return data[0]
+        return None
+
+    def _get_selected_row_refs(self):
+        refs = []
+        seen = set()
+        for it in self.preview_tree.selectedItems():
+            data = it.data(0, Qt.UserRole)
+            if isinstance(data, tuple) and len(data) == 2:
+                if data[0] == "group":
+                    for k in range(it.childCount()):
+                        cd = it.child(k).data(0, Qt.UserRole)
+                        if isinstance(cd, tuple) and isinstance(cd[0], int) and cd not in seen:
+                            seen.add(cd); refs.append(cd)
+                elif isinstance(data[0], int) and data not in seen:
+                    seen.add(data); refs.append(data)
+        return refs
 
     def _on_tree_select(self):
         ref = self._get_selected_row_ref()
@@ -5676,17 +5773,20 @@ class RebarApp(QMainWindow):
         )
 
     def _on_table_context_menu(self, pos):
-        row = self.preview_table.rowAt(pos.y())
-        if row >= 0:
-            self.preview_table.selectRow(row)
+        it = self.preview_tree.itemAt(pos)
+        if it is not None and not it.isSelected():
+            self.preview_tree.setCurrentItem(it)
         menu = QMenu(self)
+        menu.addAction("▾ Mở hết các nhóm", lambda: self.preview_tree.expandAll())
+        menu.addAction("▸ Gấp hết các nhóm", lambda: self.preview_tree.collapseAll())
+        menu.addSeparator()
         menu.addAction("🎯 Zoom thẳng AutoCAD (F3)", self.zoom_selected_bar_live)
         menu.addAction("✏ Sửa dòng này... (F2)", self.edit_selected_row_dialog)
-        menu.addAction("📦 Nhóm các dòng đã chọn vào 1 CK (Ctrl+Shift+G)", self.group_components_dialog)
+        menu.addAction("📦 Nhóm lại Cấu kiện (Ctrl+Shift+G)", self.group_components_dialog)
         menu.addAction("📋 Nhân đôi dòng (Ctrl+D)", self.duplicate_selected_row)
         menu.addSeparator()
         menu.addAction("🗑 Xóa dòng (Delete)", self.delete_selected_row)
-        menu.exec(self.preview_table.viewport().mapToGlobal(pos))
+        menu.exec(self.preview_tree.viewport().mapToGlobal(pos))
 
     def reset_cad_check_filter(self):
         self.chk_comp_edit.clear()
@@ -5757,11 +5857,10 @@ class RebarApp(QMainWindow):
         QMessageBox.information(self, "Gộp trùng xong", f"Đã gộp {merged_count} dòng trùng trong cùng cấu kiện.")
 
     def rename_selected_component(self):
-        ref = self._get_selected_row_ref()
-        if not ref:
-            QMessageBox.information(self, "Chưa chọn dòng", "Hãy chọn 1 dòng của cấu kiện cần đổi tên.")
+        c_idx = self._get_selected_comp_idx()
+        if c_idx is None:
+            QMessageBox.information(self, "Chưa chọn dòng", "Hãy chọn 1 nhóm hoặc dòng của cấu kiện cần đổi tên.")
             return
-        c_idx, _ = ref
         comp = self._all_cad_components[c_idx]
         old_name = comp.get("disp_name", "")
         new_name, ok = QInputDialog.getText(self, "Đổi tên Cấu kiện", f"Nhập tên mới cho '{old_name}':", text=old_name)
@@ -5776,8 +5875,7 @@ class RebarApp(QMainWindow):
             QMessageBox.information(self, "Trống", "Chưa có dữ liệu để nhóm cấu kiện.")
             return
 
-        rows = sorted({idx.row() for idx in self.preview_table.selectionModel().selectedRows()})
-        refs = [self._row_index_map[r] for r in rows if 0 <= r < len(self._row_index_map) and self._row_index_map[r]]
+        refs = self._get_selected_row_refs()
 
         # Trường hợp 1: Đang chọn từ 2 dòng trở lên -> Gom các dòng đã chọn vào 1 Cấu kiện chung
         if len(refs) >= 2:
@@ -5874,11 +5972,10 @@ class RebarApp(QMainWindow):
         self.log(f"[Nhóm cấu kiện] Đã tự động gộp {before_cnt} -> {after_cnt} cấu kiện.")
 
     def change_selected_sl_ck(self):
-        ref = self._get_selected_row_ref()
-        if not ref:
-            QMessageBox.information(self, "Chưa chọn dòng", "Hãy chọn 1 dòng của cấu kiện cần đổi SL CK.")
+        c_idx = self._get_selected_comp_idx()
+        if c_idx is None:
+            QMessageBox.information(self, "Chưa chọn dòng", "Hãy chọn 1 nhóm hoặc dòng của cấu kiện cần đổi SL CK.")
             return
-        c_idx, _ = ref
         comp = self._all_cad_components[c_idx]
         old_sl = int(comp.get("sl", 1) or 1)
         new_sl, ok = QInputDialog.getInt(self, "Đổi SL Cấu kiện", f"Nhập SL CK cho '{comp.get('disp_name')}':", value=old_sl, minValue=1)
@@ -5888,11 +5985,10 @@ class RebarApp(QMainWindow):
             self.log(f"[Chỉnh sửa] Đổi SL CK '{comp.get('disp_name')}': {old_sl} -> {new_sl}.")
 
     def delete_selected_row(self):
-        rows = sorted({idx.row() for idx in self.preview_table.selectionModel().selectedRows()}, reverse=True)
-        if not rows:
-            QMessageBox.information(self, "Chưa chọn dòng", "Hãy chọn ít nhất 1 dòng trên bảng để xóa.")
+        refs = sorted(self._get_selected_row_refs(), reverse=True)
+        if not refs:
+            QMessageBox.information(self, "Chưa chọn dòng", "Hãy chọn ít nhất 1 dòng hoặc nhóm trên bảng để xóa.")
             return
-        refs = sorted([self._row_index_map[r] for r in rows if 0 <= r < len(self._row_index_map) and self._row_index_map[r]], reverse=True)
         for c_idx, i_idx in refs:
             if 0 <= c_idx < len(self._all_cad_components):
                 items = self._all_cad_components[c_idx].get("items", [])
@@ -6116,21 +6212,20 @@ class RebarApp(QMainWindow):
 
     # ---- Export Excel (WYSIWYG Sort) ----
     def _build_ordered_rows_for_export(self, filtered_only: bool = False):
+        tree_refs = []
+        for top_i in range(self.preview_tree.topLevelItemCount()):
+            p_item = self.preview_tree.topLevelItem(top_i)
+            for ch_i in range(p_item.childCount()):
+                cd = p_item.child(ch_i).data(0, Qt.UserRole)
+                if isinstance(cd, tuple) and isinstance(cd[0], int):
+                    tree_refs.append(cd)
+
         if filtered_only:
-            rows = []
-            for r_idx in range(self.preview_table.rowCount()):
-                ref = self._row_index_map[r_idx]
-                if ref is not None:
-                    c_idx, i_idx = ref
-                    rows.append((self._all_cad_components[c_idx], self._all_cad_components[c_idx]["items"][i_idx]))
-            return rows
+            return [(self._all_cad_components[c_idx], self._all_cad_components[c_idx]["items"][i_idx]) for c_idx, i_idx in tree_refs]
 
         all_cnt = sum(len(c.get("items", [])) for c in self._all_cad_components)
-        if self.preview_table.rowCount() == all_cnt and all_cnt > 0:
-            return [
-                (self._all_cad_components[ref[0]], self._all_cad_components[ref[0]]["items"][ref[1]])
-                for ref in self._row_index_map if ref is not None
-            ]
+        if len(tree_refs) == all_cnt and all_cnt > 0:
+            return [(self._all_cad_components[c_idx], self._all_cad_components[c_idx]["items"][i_idx]) for c_idx, i_idx in tree_refs]
 
         rows = [
             (c, int(c.get("sl", 1) or 1), it, (c_idx, i_idx))
