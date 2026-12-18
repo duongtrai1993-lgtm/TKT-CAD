@@ -4099,8 +4099,9 @@ class RebarApp:
             style.theme_use("clam")
         except Exception:
             pass
-        style.configure("Treeview.Heading", background="#1B365D", foreground="white", font=("Segoe UI", 9, "bold"))
-        style.configure("Treeview", rowheight=24, font=("Segoe UI", 9))
+        style.configure("Treeview.Heading", background="#1B365D", foreground="#FFFFFF", font=("Segoe UI", 9.5, "bold"), padding=(4, 5))
+        style.configure("Treeview", rowheight=26, font=("Segoe UI", 9.5), background="#FFFFFF", foreground="#0F172A", fieldbackground="#FFFFFF")
+        style.map("Treeview", background=[("selected", "#DBEAFE")], foreground=[("selected", "#1E3A8A")])
 
         # ======================================================================
         # THANH TOP BAR HYBRID: CHẾ ĐỘ OFFLINE / ONLINE GIỐNG BÊN TKT ẢNH
@@ -4509,17 +4510,42 @@ class RebarApp:
         )
         self.run_btn.pack(side="left")
 
-        # --- HÀNG 5: NHẬT KÝ XỬ LÝ ---
+        # --- HÀNG 5: NHẬT KÝ XỬ LÝ (CÓ NÚT THU GỌN / MỞ RỘNG) ---
         log_frame = tk.Frame(body)
         log_frame.grid(row=5, column=0, sticky="nsew")
         log_frame.columnconfigure(0, weight=1)
         log_frame.rowconfigure(1, weight=1)
-        tk.Label(log_frame, text="Nhật ký xử lý & Kết quả AI:", font=("Segoe UI", 9, "bold")).grid(row=0, column=0, sticky="w")
+        log_hdr = tk.Frame(log_frame)
+        log_hdr.grid(row=0, column=0, columnspan=2, sticky="we")
+        tk.Label(log_hdr, text="Nhật ký xử lý & Kết quả AI:", font=("Segoe UI", 9, "bold")).pack(side="left")
+        self._log_collapsed = False
         self.log_box = tk.Text(log_frame, height=5, font=("Consolas", 9), bg="#F8FAFC", fg="#0F172A", state="disabled")
         self.log_box.grid(row=1, column=0, sticky="nsew", pady=(2, 0))
         log_sy = ttk.Scrollbar(log_frame, orient="vertical", command=self.log_box.yview)
         self.log_box.configure(yscrollcommand=log_sy.set)
         log_sy.grid(row=1, column=1, sticky="ns", pady=(2, 0))
+
+        def _toggle_log():
+            if self._log_collapsed:
+                self.log_box.configure(height=5)
+                self.log_box.grid()
+                log_sy.grid()
+                body.rowconfigure(5, weight=2)
+                log_toggle_btn.configure(text="▼ Thu gọn nhật ký")
+                self._log_collapsed = False
+            else:
+                self.log_box.grid_remove()
+                log_sy.grid_remove()
+                body.rowconfigure(5, weight=0)
+                log_toggle_btn.configure(text="▲ Mở nhật ký")
+                self._log_collapsed = True
+
+        log_toggle_btn = tk.Button(
+            log_hdr, text="▼ Thu gọn nhật ký", font=("Segoe UI", 8, "bold"),
+            bg="#E2E8F0", fg="#0F172A", padx=8, pady=1, relief="flat", cursor="hand2",
+            command=_toggle_log,
+        )
+        log_toggle_btn.pack(side="right")
 
         self._all_cad_components = []
         self._filtered_cad_components = []
