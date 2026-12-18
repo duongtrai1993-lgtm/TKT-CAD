@@ -37,7 +37,7 @@ from openpyxl.drawing.xdr import XDRPositiveSize2D
 from openpyxl.chart import BarChart, Reference
 
 
-APP_VERSION = "5.41"
+APP_VERSION = "5.42"
 IS_FROZEN = bool(getattr(sys, "frozen", False))
 TRIAL_DAYS = 1
 AUTHOR_INFO = {
@@ -4603,8 +4603,7 @@ class AboutDialog(QDialog):
         bot.addWidget(btn_close)
         bot.addStretch()
         bot.addWidget(btn_lic)
-        if not IS_FROZEN:
-            bot.addWidget(btn_upd)
+        bot.addWidget(btn_upd)
         lay.addLayout(bot)
 
 
