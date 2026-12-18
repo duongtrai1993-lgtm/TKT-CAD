@@ -37,7 +37,7 @@ from openpyxl.drawing.xdr import XDRPositiveSize2D
 from openpyxl.chart import BarChart, Reference
 
 
-APP_VERSION = "5.36"
+APP_VERSION = "5.37"
 
 
 # ==============================================================================
@@ -5497,21 +5497,13 @@ class RebarApp(QMainWindow):
         self.only_warn_chk.setText(f"⚠ Chỉ xem cảnh báo ({warn_cnt})")
 
         self._filtered_cad_components = self._filter_cad_components()
-        flat = []
-        for comp in self._filtered_cad_components:
-            sl_ck = int(comp.get("sl", 1) or 1)
-            refs = comp.get("_refs", [])
-            for idx_local, it in enumerate(comp.get("items", [])):
-                ref_key = refs[idx_local] if idx_local < len(refs) else None
-                flat.append((comp, sl_ck, it, ref_key))
+        self.preview_tree.setUpdatesEnabled(False)
+        try:
+            self._populate_views_inner(warn_cnt)
+        finally:
+            self.preview_tree.setUpdatesEnabled(True)
 
-        # Apply active sort if set
-        if self._det_sort_state.get("col"):
-            cid = self._det_sort_state["col"]
-            rev = bool(self._det_sort_state.get("rev", False))
-            is_num = cid in self._det_numeric_cols
-            flat.sort(key=lambda tup: _tree_sort_key(self._cell_val_for_sort(*tup, cid), is_numeric=is_num), reverse=rev)
-
+    def _populate_views_inner(self, warn_cnt: int):
         self.preview_tree.clear()
         self._row_index_map = []
         tot_bars, tot_m, tot_kg = 0, 0.0, 0.0
@@ -5752,6 +5744,24 @@ class RebarApp(QMainWindow):
     def _on_tree_select(self):
         ref = self._get_selected_row_ref()
         if not ref:
+            c_idx = self._get_selected_comp_idx()
+            if c_idx is not None and 0 <= c_idx < len(self._all_cad_components):
+                comp = self._all_cad_components[c_idx]
+                sl_ck = int(comp.get("sl", 1) or 1)
+                items = comp.get("items", [])
+                c_bars = sum(sl_ck * int(it.get("cnt_per_ck", 1) or 1) for it in items)
+                c_m = sum(int(it.get("L", 0) or 0) * sl_ck * int(it.get("cnt_per_ck", 1) or 1) / 1000.0 for it in items)
+                c_kg = sum((int(it.get("L", 0) or 0) * sl_ck * int(it.get("cnt_per_ck", 1) or 1) / 1000.0) * (math.pi * (int(it.get("dia", 0) or 0) ** 2) / 4.0 * 0.00785) for it in items)
+                self.shape_img_lbl.clear()
+                self.shape_img_lbl.setText("Nhóm Cấu kiện (chọn dòng con để xem hình 1:1)")
+                self.shape_info_lbl.setText(
+                    f"📦 Nhóm: {comp.get('disp_name')}\n"
+                    f"Số lượng cấu kiện (SL): {sl_ck}\n"
+                    f"Số đầu mục thép: {len(items)} mục\n"
+                    f"Tổng số thanh: {c_bars:,} thanh\n"
+                    f"Tổng chiều dài: {c_m:,.2f} m\n"
+                    f"Tổng trọng lượng: {c_kg:,.2f} kg"
+                )
             return
         c_idx, i_idx = ref
         comp = self._all_cad_components[c_idx]
@@ -6292,7 +6302,11 @@ class RebarApp(QMainWindow):
     def _on_export_done(self, out_p):
         self.run_btn.setEnabled(True)
         self.export_filtered_btn.setEnabled(True)
-        QMessageBox.information(self, "Hoàn tất", f"Đã xuất file Excel thành công:\n{out_p}")
+        if QMessageBox.question(
+            self, "Hoàn tất",
+            f"Đã xuất file Excel thành công:\n{out_p}\n\nBạn có muốn mở file Excel vừa xuất ngay bây giờ không?",
+        ) == QMessageBox.Yes:
+            self.open_output_file()
 
     def _on_export_error(self, err):
         self.run_btn.setEnabled(True)
