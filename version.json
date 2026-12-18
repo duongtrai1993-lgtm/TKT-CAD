@@ -1,6 +1,6 @@
 {
-  "version": "5.35",
+  "version": "5.36",
   "download_url": "https://raw.githubusercontent.com/duongtrai1993-lgtm/TKT-CAD/main/app_thong_ke_thep.py",
   "exe_url": "",
-  "changelog": "v5.35: Them tinh nang Nhom lai cau kien (tu dong & thu cong)"
+  "changelog": "v5.36: Hien thi Group mo/gap theo tung Cau kien tren PySide6"
 }
