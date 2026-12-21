@@ -37,13 +37,13 @@ from openpyxl.drawing.xdr import XDRPositiveSize2D
 from openpyxl.chart import BarChart, Reference
 
 
-APP_VERSION = "5.42"
+APP_VERSION = "5.43"
 IS_FROZEN = bool(getattr(sys, "frozen", False))
 TRIAL_DAYS = 1
 AUTHOR_INFO = {
-    "author": "Dương Trải (TKT-CAD)",
-    "phone": "Liên hệ qua Zalo/SĐT của bạn",
-    "zalo": "Liên hệ qua Zalo của bạn",
+    "author": "Dương Trai",
+    "phone": "0962.481.543",
+    "zalo": "0962.481.543",
     "email": "duongtrai1993@gmail.com",
 }
 _LICENSE_SECRET = b"TKT_CAD_PRO_HMAC_2026_SECRET_V1"
@@ -2889,7 +2889,7 @@ def load_update_config() -> dict:
                         cfg[k] = saved[k]
         except Exception:
             pass
-    cfg["github_repo"] = normalize_github_repo(cfg.get("github_repo", ""))
+    cfg["github_repo"] = normalize_github_repo(cfg.get("github_repo", "")) or "duongtrai1993-lgtm/TKT-CAD"
     cfg["github_branch"] = (cfg.get("github_branch") or "main").strip()
     cfg["github_file"] = (cfg.get("github_file") or "app_thong_ke_thep.py").strip().lstrip("/")
     cfg["github_token"] = (cfg.get("github_token") or "").strip()
@@ -5075,15 +5075,20 @@ class UpdateDialog(QDialog):
         super().__init__(parent_app)
         self.papp = parent_app
         cfg = load_update_config()
-        self.setWindowTitle(f"Tự động cập nhật từ GitHub — Phiên bản v{APP_VERSION}")
-        self.setFixedSize(650, 420)
+        self.setWindowTitle(f"Cập nhật phiên bản — v{APP_VERSION}" if IS_FROZEN else f"Tự động cập nhật từ GitHub — Phiên bản v{APP_VERSION}")
+        self.setFixedSize(540 if IS_FROZEN else 650, 290 if IS_FROZEN else 420)
         self.state_info = parent_app._pending_update_info
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 14)
-        lay.addWidget(QLabel(f"Phiên bản hiện tại: v{APP_VERSION} | Cấu hình kho GitHub để tự động cập nhật:"))
+        lay.addWidget(QLabel(
+            f"Phiên bản hiện tại: v{APP_VERSION}" if IS_FROZEN
+            else f"Phiên bản hiện tại: v{APP_VERSION} | Cấu hình kho GitHub để tự động cập nhật:"
+        ))
 
-        g = QGridLayout()
+        self.cfg_panel = QWidget()
+        g = QGridLayout(self.cfg_panel)
+        g.setContentsMargins(0, 0, 0, 0)
         g.addWidget(QLabel("Kho GitHub (user/repo):"), 0, 0)
         self.e_repo = QLineEdit(cfg.get("github_repo", ""))
         g.addWidget(self.e_repo, 0, 1, 1, 3)
@@ -5100,14 +5105,19 @@ class UpdateDialog(QDialog):
         g.addWidget(self.e_tok, 2, 1, 1, 2)
         chk_t = QCheckBox("Hiện"); chk_t.stateChanged.connect(lambda: self.e_tok.setEchoMode(QLineEdit.Normal if chk_t.isChecked() else QLineEdit.Password))
         g.addWidget(chk_t, 2, 3)
-        lay.addLayout(g)
+        lay.addWidget(self.cfg_panel)
+        if IS_FROZEN:
+            self.cfg_panel.setVisible(False)
 
         self.chk_auto = QCheckBox("Tự động kiểm tra bản cập nhật mới mỗi khi mở App")
         self.chk_auto.setChecked(bool(cfg.get("auto_check_update", True)))
         lay.addWidget(self.chk_auto)
 
         self.info_box = QTextEdit(); self.info_box.setReadOnly(True); self.info_box.setFixedHeight(110)
-        self.info_box.setPlainText(f"Kho hiện tại: {cfg.get('github_repo') or '(chưa nhập)'} | Nhánh: {cfg.get('github_branch', 'main')}")
+        self.info_box.setPlainText(
+            f"Phiên bản đang chạy: v{APP_VERSION}. Bấm '🔍 Kiểm tra ngay' để xem bản mới nhất." if IS_FROZEN
+            else f"Kho hiện tại: {cfg.get('github_repo') or '(chưa nhập)'} | Nhánh: {cfg.get('github_branch', 'main')}"
+        )
         lay.addWidget(self.info_box)
 
         row_b = QHBoxLayout()
@@ -5115,7 +5125,10 @@ class UpdateDialog(QDialog):
         self.b_app = QPushButton("⬇ Cập nhật và Khởi động lại"); self.b_app.setObjectName("ExcelBtn"); self.b_app.clicked.connect(self._on_apply)
         b_save = QPushButton("💾 Lưu cấu hình"); b_save.clicked.connect(self._on_save)
         b_rb = QPushButton("↩ Bản cũ (.bak)"); b_rb.clicked.connect(self._on_rollback)
-        row_b.addWidget(self.b_chk); row_b.addWidget(self.b_app); row_b.addWidget(b_save); row_b.addWidget(b_rb)
+        row_b.addWidget(self.b_chk); row_b.addWidget(self.b_app)
+        if not IS_FROZEN:
+            row_b.addWidget(b_save)
+        row_b.addWidget(b_rb)
         lay.addLayout(row_b)
 
         self.sig_info.connect(self._show_info)
