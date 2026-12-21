@@ -1,6 +1,6 @@
 {
-  "version": "5.42",
+  "version": "5.43",
   "download_url": "https://raw.githubusercontent.com/duongtrai1993-lgtm/TKT-CAD/main/app_thong_ke_thep.py",
   "exe_url": "",
-  "changelog": "v5.42: Hien nut Cap nhat / Phien ban trong Gioi thieu cho ca ban EXE"
+  "changelog": "v5.43: An khung cau hinh GitHub trong hop thoai Cap nhat khi chay EXE"
 }
