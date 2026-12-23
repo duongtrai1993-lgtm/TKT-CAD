@@ -37,7 +37,7 @@ from openpyxl.drawing.xdr import XDRPositiveSize2D
 from openpyxl.chart import BarChart, Reference
 
 
-APP_VERSION = "5.45"
+APP_VERSION = "5.46"
 IS_FROZEN = bool(getattr(sys, "frozen", False))
 TRIAL_DAYS = 1
 AUTHOR_INFO = {
@@ -3053,6 +3053,12 @@ def apply_github_update(update_info: dict, cfg: dict = None, log_fn=print):
     if is_frozen:
         exe_url = (update_info or {}).get("exe_url", "").strip()
         if not exe_url:
+            try:
+                fresh = check_github_update(c, timeout=20)
+                exe_url = (fresh or {}).get("exe_url", "").strip()
+            except Exception:
+                pass
+        if not exe_url:
             raise RuntimeError(
                 "App đang chạy ở dạng file đóng gói (.EXE) và version.json chưa khai báo 'exe_url'.\n"
                 "Mẹo: Hãy chạy App bằng 'CHAY_APP_THONG_KE_THEP.bat' để tự cập nhật file .py siêu nhẹ (~300 KB) trong 1 giây, "
@@ -3062,7 +3068,7 @@ def apply_github_update(update_info: dict, cfg: dict = None, log_fn=print):
         new_exe = cur_exe + ".new"
         bak_exe = cur_exe + ".bak"
         log_fn(f"[Auto-Update] Đang tải bản .EXE mới từ {exe_url} ...")
-        exe_bytes = _github_http_get(exe_url, token=token, timeout=120)
+        exe_bytes = _github_http_get(exe_url, token=token, timeout=300)
         if len(exe_bytes) < 500_000:
             raise RuntimeError("File .EXE tải về quá nhỏ hoặc không hợp lệ — đã hủy cập nhật để bảo vệ App.")
         with open(new_exe, "wb") as f:
@@ -3070,7 +3076,8 @@ def apply_github_update(update_info: dict, cfg: dict = None, log_fn=print):
         swap_bat = os.path.join(_get_app_base_dir(), "_apply_exe_update.bat")
         bat_body = (
             "@echo off\r\n"
-            "timeout /t 2 /nobreak >nul\r\n"
+            "chcp 65001 >nul\r\n"
+            "timeout /t 3 /nobreak >nul\r\n"
             f'if exist "{bak_exe}" del /f /q "{bak_exe}"\r\n'
             f'move /y "{cur_exe}" "{bak_exe}" >nul\r\n'
             f'move /y "{new_exe}" "{cur_exe}" >nul\r\n'
