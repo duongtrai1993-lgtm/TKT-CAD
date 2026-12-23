@@ -1,6 +1,6 @@
 {
-  "version": "5.43",
+  "version": "5.44",
   "download_url": "https://raw.githubusercontent.com/duongtrai1993-lgtm/TKT-CAD/main/app_thong_ke_thep.py",
   "exe_url": "",
-  "changelog": "v5.43: An khung cau hinh GitHub trong hop thoai Cap nhat khi chay EXE"
+  "changelog": "v5.44: Bo sung TCVN O36/O40, o chinh hao hut thep cuon %, lam thoang nut & them badge ban quyen"
 }
