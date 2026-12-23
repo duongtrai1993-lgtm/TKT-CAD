@@ -37,7 +37,7 @@ from openpyxl.drawing.xdr import XDRPositiveSize2D
 from openpyxl.chart import BarChart, Reference
 
 
-APP_VERSION = "5.44"
+APP_VERSION = "5.45"
 IS_FROZEN = bool(getattr(sys, "frozen", False))
 TRIAL_DAYS = 1
 AUTHOR_INFO = {
@@ -5361,7 +5361,20 @@ class RebarApp(QMainWindow):
         self.setStyleSheet(PYSIDE_QSS)
         self._refresh_ai_status_badge()
         self._bind_shortcuts()
+        QTimer.singleShot(150, self._enforce_license_on_startup)
         QTimer.singleShot(2500, self._startup_auto_check_update)
+
+    def _enforce_license_on_startup(self):
+        st_code, _, _, _ = get_license_status()
+        if st_code == "expired":
+            self.centralWidget().setEnabled(False)
+            dlg = LicenseDialog(self)
+            dlg.exec()
+            self._refresh_license_badge()
+            if not dlg.activated_ok:
+                QApplication.quit()
+                return
+            self.centralWidget().setEnabled(True)
 
     # ---- Drag & Drop CAD ----
     def dragEnterEvent(self, event):
