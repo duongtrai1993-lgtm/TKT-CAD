@@ -37,7 +37,7 @@ from openpyxl.drawing.xdr import XDRPositiveSize2D
 from openpyxl.chart import BarChart, Reference
 
 
-APP_VERSION = "5.43"
+APP_VERSION = "5.44"
 IS_FROZEN = bool(getattr(sys, "frozen", False))
 TRIAL_DAYS = 1
 AUTHOR_INFO = {
@@ -3635,7 +3635,7 @@ def export_components_to_workbook(components, source_label: str, out_xlsx_path: 
     ws1.page_setup.fitToWidth = 1
     ws1.page_setup.fitToHeight = 0
 
-    tcvn_unit = {6: 0.222, 8: 0.395, 10: 0.617, 12: 0.888, 14: 1.208, 16: 1.578, 18: 1.998, 20: 2.466, 22: 2.984, 25: 3.853, 28: 4.834, 32: 6.313}
+    tcvn_unit = {6: 0.222, 8: 0.395, 10: 0.617, 12: 0.888, 14: 1.208, 16: 1.578, 18: 1.998, 20: 2.466, 22: 2.984, 25: 3.853, 28: 4.834, 32: 6.313, 36: 7.990, 40: 9.865}
     ws2.merge_cells("A1:I1")
     ws2["A1"] = f"BẢNG TỔNG HỢP KHỐI LƯỢNG CỐT THÉP & BIỂU ĐỒ PHÂN BỔ — {base_name}"
     ws2["A1"].font = f_title
@@ -5518,18 +5518,17 @@ class RebarApp(QMainWindow):
         r1.addWidget(self.splice_combo)
 
         self.separate_coil_chk = QCheckBox("Tách cuộn ≤Ø8"); self.separate_coil_chk.setChecked(True)
+        self.coil_waste_edit = QLineEdit("1.5"); self.coil_waste_edit.setFixedWidth(38); self.coil_waste_edit.setToolTip("Tỷ lệ hao hụt thép cuộn (%)")
         self.link_sh_chk = QCheckBox("Gộp SH"); self.link_sh_chk.setChecked(True)
         r1.addWidget(self.separate_coil_chk)
+        r1.addWidget(QLabel("Hao hụt(%):"))
+        r1.addWidget(self.coil_waste_edit)
         r1.addWidget(self.link_sh_chk)
         vlay.addLayout(r1)
 
-        # Row B: Edit buttons
+        # Row B: Edit buttons (thoáng cho màn hình laptop 1366px)
         r2 = QHBoxLayout()
-        hint = QLabel("Mẹo: F1 Phím tắt | Bấm tiêu đề cột để sort (▲/▼) | F2 Sửa | Del Xóa | F3 Zoom CAD | Ctrl+E Xuất Excel")
-        hint.setStyleSheet("font-size: 11px; color: #64748B;")
-        r2.addWidget(hint)
-        r2.addStretch()
-
+        r2.setSpacing(4)
         btns = [
             ("▾ Mở hết", "", lambda: self.preview_tree.expandAll()),
             ("▸ Gấp hết", "", lambda: self.preview_tree.collapseAll()),
@@ -5551,6 +5550,7 @@ class RebarApp(QMainWindow):
                 b.setObjectName(obj_n)
             b.clicked.connect(fn)
             r2.addWidget(b)
+        r2.addStretch()
         vlay.addLayout(r2)
         return card
 
@@ -5687,7 +5687,17 @@ class RebarApp(QMainWindow):
 
         hdr = QHBoxLayout()
         hdr.addWidget(QLabel("Nhật ký xử lý & Kết quả AI:"))
+        hint = QLabel("  |  Mẹo: F1 Phím tắt • Bấm tiêu đề cột để sort (▲/▼) • F2 Sửa • F3 Zoom CAD • Ctrl+E Xuất Excel")
+        hint.setStyleSheet("font-size: 11px; color: #64748B;")
+        hdr.addWidget(hint)
         hdr.addStretch()
+
+        self.lic_badge_btn = QPushButton()
+        self.lic_badge_btn.setCursor(Qt.PointingHandCursor)
+        self.lic_badge_btn.clicked.connect(self._open_license_and_refresh)
+        self._refresh_license_badge()
+        hdr.addWidget(self.lic_badge_btn)
+
         self.log_toggle_btn = QPushButton("▼ Thu gọn nhật ký")
         self.log_toggle_btn.clicked.connect(self._toggle_log)
         hdr.addWidget(self.log_toggle_btn)
@@ -5699,6 +5709,22 @@ class RebarApp(QMainWindow):
         self.log_box.setStyleSheet("font-family: Consolas; font-size: 11px; background-color: #FFFFFF; color: #0F172A;")
         v.addWidget(self.log_box)
         return wrap
+
+    def _refresh_license_badge(self):
+        st_code, st_msg, _, _ = get_license_status()
+        if st_code == "activated":
+            self.lic_badge_btn.setText(f"✅ {st_msg}")
+            self.lic_badge_btn.setStyleSheet("background-color: #DCFCE7; color: #166534; border: none; border-radius: 6px; padding: 3px 10px; font-size: 11px; font-weight: 700;")
+        elif st_code == "trial":
+            self.lic_badge_btn.setText(f"🔑 {st_msg}")
+            self.lic_badge_btn.setStyleSheet("background-color: #EEF2FF; color: #4F46E5; border: none; border-radius: 6px; padding: 3px 10px; font-size: 11px; font-weight: 700;")
+        else:
+            self.lic_badge_btn.setText("🔒 Hết hạn dùng thử — Kích hoạt")
+            self.lic_badge_btn.setStyleSheet("background-color: #FEE2E2; color: #991B1B; border: none; border-radius: 6px; padding: 3px 10px; font-size: 11px; font-weight: 700;")
+
+    def _open_license_and_refresh(self):
+        LicenseDialog(self).exec()
+        self._refresh_license_badge()
 
     def _toggle_log(self):
         vis = not self.log_box.isVisible()
@@ -6657,6 +6683,7 @@ class RebarApp(QMainWindow):
         if st_code == "expired":
             dlg = LicenseDialog(self)
             dlg.exec()
+            self._refresh_license_badge()
             if not dlg.activated_ok:
                 return
 
@@ -6668,8 +6695,11 @@ class RebarApp(QMainWindow):
         try:
             stock_mm = int(self.stock_edit.text().strip())
             reuse_mm = int(self.reuse_edit.text().strip())
+            coil_waste = float(self.coil_waste_edit.text().strip().replace(",", "."))
+            if coil_waste < 0:
+                raise ValueError
         except ValueError:
-            QMessageBox.critical(self, "Sai tham số", "Chiều dài cây gốc và ngưỡng tận dụng phải là số nguyên (mm).")
+            QMessageBox.critical(self, "Sai tham số", "Chiều dài cây gốc, ngưỡng tận dụng phải là số nguyên (mm) và hao hụt cuộn (%) >= 0.")
             return
 
         ordered_rows_exp = None
@@ -6694,14 +6724,14 @@ class RebarApp(QMainWindow):
                 if ordered_rows_exp is not None:
                     export_components_to_workbook(
                         components=None, source_label=src_lbl, out_xlsx_path=out_p, stock_mm=stock_mm,
-                        reuse_min_mm=reuse_mm, separate_coil=sep_coil, coil_waste_pct=1.5,
+                        reuse_min_mm=reuse_mm, separate_coil=sep_coil, coil_waste_pct=coil_waste,
                         splice_mode=sp_mode, ordered_rows=ordered_rows_exp, log_fn=self.log
                     )
                 else:
                     export_multiple_dxf_workbook(
                         dxf_list, out_p, stock_mm=stock_mm, reuse_min_mm=reuse_mm,
                         link_mode=("link_all" if link_sh else "none"), separate_coil=sep_coil,
-                        coil_waste_pct=1.5, splice_mode=sp_mode, log_fn=self.log
+                        coil_waste_pct=coil_waste, splice_mode=sp_mode, log_fn=self.log
                     )
                 self.signals.export_done.emit(out_p)
             except Exception as exc:
