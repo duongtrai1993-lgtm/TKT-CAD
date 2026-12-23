@@ -37,7 +37,7 @@ from openpyxl.drawing.xdr import XDRPositiveSize2D
 from openpyxl.chart import BarChart, Reference
 
 
-APP_VERSION = "5.48"
+APP_VERSION = "5.49"
 IS_FROZEN = bool(getattr(sys, "frozen", False))
 TRIAL_DAYS = 1
 AUTHOR_INFO = {
@@ -1461,6 +1461,76 @@ def render_shape_bytes(stype: str, custom_pts=None) -> io.BytesIO:
     return buf
 
 
+def render_cutting_bar_bytes(
+    donor_len: int,
+    cut_segments,
+    rem_mm: int,
+    reuse_min_mm: int = 1000,
+    is_coil: bool = False,
+) -> io.BytesIO:
+    """
+    Vẽ sơ đồ thanh cắt tỷ lệ có màu (PNG trong suốt) để chèn vào Sheet 4:
+      - Đoạn cắt thành phẩm: xanh dương / xanh ngọc xen kẽ kèm kích thước (mm)
+      - Đoạn dư lưu kho (>= reuse_min_mm): vàng cam (#F59E0B)
+      - Đầu mẩu hao hụt (< reuse_min_mm): đỏ san hô (#EF4444)
+    """
+    from matplotlib.patches import Rectangle
+
+    fig = plt.figure(figsize=(220 / 72.0, 24 / 72.0), dpi=180)
+    ax = fig.add_axes([0.01, 0.08, 0.98, 0.84])
+    total_len = max(1, int(donor_len or 0))
+    ax.set_xlim(0, total_len)
+    ax.set_ylim(0, 1.0)
+    ax.axis("off")
+
+    if is_coil:
+        ax.add_patch(Rectangle((0, 0.12), total_len, 0.76, facecolor="#0284C7", edgecolor="#0F172A", linewidth=0.8))
+        ax.text(
+            total_len * 0.5, 0.5, f"Thép cuộn nắn cắt · L = {total_len:,} mm",
+            ha="center", va="center", color="#FFFFFF", fontsize=6.5, fontweight="bold",
+        )
+    else:
+        seg_colors = ["#2563EB", "#0D9488", "#4F46E5", "#0284C7", "#059669"]
+        cur_x = 0.0
+        for idx_s, seg_l in enumerate(cut_segments or []):
+            sl = max(0, int(seg_l or 0))
+            if sl <= 0:
+                continue
+            col_c = seg_colors[idx_s % len(seg_colors)]
+            ax.add_patch(Rectangle((cur_x, 0.12), sl, 0.76, facecolor=col_c, edgecolor="#FFFFFF", linewidth=0.9))
+            ratio = sl / float(total_len)
+            if ratio >= 0.11:
+                ax.text(cur_x + sl * 0.5, 0.5, f"{sl:,}", ha="center", va="center", color="#FFFFFF", fontsize=6.2, fontweight="bold")
+            elif ratio >= 0.065:
+                ax.text(cur_x + sl * 0.5, 0.5, f"{sl/1000:.1f}m", ha="center", va="center", color="#FFFFFF", fontsize=5.2, fontweight="bold")
+            cur_x += sl
+
+        rem_val = max(0, int(rem_mm or 0))
+        if rem_val > 0:
+            rem_w = min(rem_val, max(0.0, total_len - cur_x))
+            if rem_w > 0:
+                is_reuse = rem_val >= int(reuse_min_mm or 1000)
+                fc = "#F59E0B" if is_reuse else "#EF4444"
+                tc = "#0F172A" if is_reuse else "#FFFFFF"
+                ax.add_patch(Rectangle((cur_x, 0.12), rem_w, 0.76, facecolor=fc, edgecolor="#FFFFFF", linewidth=0.9))
+                ratio_r = rem_w / float(total_len)
+                if ratio_r >= 0.18:
+                    lbl_r = f"Dư {rem_val:,}" if is_reuse else f"HH {rem_val:,}"
+                    ax.text(cur_x + rem_w * 0.5, 0.5, lbl_r, ha="center", va="center", color=tc, fontsize=5.4, fontweight="bold")
+                elif ratio_r >= 0.095:
+                    ax.text(cur_x + rem_w * 0.5, 0.5, f"{rem_val:,}", ha="center", va="center", color=tc, fontsize=5.2, fontweight="bold")
+                elif ratio_r >= 0.065:
+                    ax.text(cur_x + rem_w * 0.5, 0.5, f"{rem_val/1000:.1f}m", ha="center", va="center", color=tc, fontsize=4.6, fontweight="bold")
+
+        ax.add_patch(Rectangle((0, 0.12), total_len, 0.76, facecolor="none", edgecolor="#1E293B", linewidth=0.85))
+
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=180, transparent=True)
+    plt.close(fig)
+    buf.seek(0)
+    return buf
+
+
 # ==============================================================================
 # 3. THUẬT TOÁN TỔ HỢP CẮT - TẬN DỤNG ĐOẠN DƯ, TÁCH THÉP CUỘN & NỐI THÉP > 11.7m
 # ==============================================================================
@@ -1515,16 +1585,42 @@ def optimize_cutting_explicit_sequential_reuse(
     coil_max_dia: int = 8,
     coil_waste_pct: float = 1.5,
     splice_mode: str = "lap_40d",
+    warehouse_remnants=None,
+    warehouse_tracker: dict = None,
 ):
     summary_rows = []
     pattern_rows = []
 
+    # Chuẩn hóa kho phôi dư đầu vào (nếu có) theo từng đường kính Ø
+    wh_by_dia = defaultdict(list)
+    for idx_w, w_item in enumerate(warehouse_remnants or []):
+        try:
+            wd = int(w_item.get("dia", 0) or 0)
+            wl = int(w_item.get("len_mm", 0) or 0)
+            wq = int(w_item.get("qty", 0) or 0)
+            wc = str(w_item.get("code", "") or f"KHO-Ø{wd}-{idx_w+1:02d}").strip()
+            ws = str(w_item.get("source", "") or "Kho đợt trước").strip()
+            if wd > 0 and wl > 0 and wq > 0:
+                wh_by_dia[wd].append({"code": wc, "dia": wd, "len_mm": wl, "qty": wq, "source": ws})
+        except Exception:
+            continue
+
+    tracker_used = []
+    tracker_remaining_old = []
+    tracker_new_remnants = []
+    processed_dias = set()
+
     for d_val in sorted(items_by_dia.keys()):
+        processed_dias.add(d_val)
         raw_list = items_by_dia[d_val]
         is_coil = bool(separate_coil and d_val <= coil_max_dia)
 
         # ---- NHÁNH A: THÉP CUỘN (Ø6, Ø8) — NẮN CẮT LIÊN TỤC KHÔNG ÉP CÂY 11.7M ----
         if is_coil:
+            # Bảo toàn phôi kho nếu lỡ có mục Ø cuộn
+            for w_it in wh_by_dia.get(d_val, []):
+                tracker_remaining_old.append(dict(w_it))
+
             coil_groups = Counter()
             coil_detail_map = defaultdict(list)
             total_coil_bars = 0
@@ -1546,6 +1642,8 @@ def optimize_cutting_explicit_sequential_reuse(
                 "coil_waste_pct": coil_waste_pct,
                 "stock_bars": 0,
                 "stock_m": coil_stock_m,
+                "warehouse_used_bars": 0,
+                "warehouse_used_m": 0.0,
                 "finished_m": total_coil_m,
                 "finished_bars": total_coil_bars,
                 "extra_splice_bars": 0,
@@ -1570,15 +1668,17 @@ def optimize_cutting_explicit_sequential_reuse(
                     "pieces_per_bar": 1,
                     "unconsumed_bars": 0,
                     "cut_lengths": f"1×{L_mm:,} (cuộn)",
+                    "cut_segments": [L_mm],
                     "cut_detail": det_str,
                     "rem_mm": 0,
                     "is_highlight": False,
                     "is_warehouse_remnant": False,
+                    "is_warehouse_input": False,
                     "status": f"Thép cuộn nắn cắt (hao hụt chuẩn {coil_waste_pct:.1f}%)",
                 })
             continue
 
-        # ---- NHÁNH B: THÉP CÂY (Ø10+) — XỬ LÝ NỐI > 11.7M + TỔ HỢP TẬN DỤNG ĐOẠN DƯ ----
+        # ---- NHÁNH B: THÉP CÂY (Ø10+) — ƯU TIÊN KHO PHÔI DƯ -> NỐI > 11.7M -> TỔ HỢP TẬN DỤNG ĐOẠN DƯ ----
         pieces = []
         extra_splice_bars = 0
         extra_splice_m = 0.0
@@ -1602,8 +1702,74 @@ def optimize_cutting_explicit_sequential_reuse(
 
         pieces.sort(key=lambda x: -x[0])
 
-        primary_pieces = [p for p in pieces if p[0] > 3000]
-        secondary_pieces = [p for p in pieces if p[0] <= 3000]
+        # ---- BƯỚC 0: ƯU TIÊN CẮT TỪ KHO PHÔI DƯ TỒN ĐỢT TRƯỚC (BEST-FIT) ----
+        wh_bins = []
+        for w_it in sorted(wh_by_dia.get(d_val, []), key=lambda x: -x["len_mm"]):
+            for _ in range(w_it["qty"]):
+                wh_bins.append({
+                    "wh_code": w_it["code"],
+                    "wh_source": w_it["source"],
+                    "donor_len": w_it["len_mm"],
+                    "rem": w_it["len_mm"],
+                    "cuts": Counter(),
+                })
+
+        remaining_pieces = []
+        if wh_bins:
+            for L_mm, bcode, sh in pieces:
+                best_w = -1
+                best_w_rem = 10**9
+                for idx_wb, wb_item in enumerate(wh_bins):
+                    if wb_item["rem"] >= L_mm and (wb_item["rem"] - L_mm) < best_w_rem:
+                        best_w_rem = wb_item["rem"] - L_mm
+                        best_w = idx_wb
+                if best_w >= 0:
+                    wh_bins[best_w]["rem"] -= L_mm
+                    wh_bins[best_w]["cuts"][(L_mm, bcode, sh)] += 1
+                else:
+                    remaining_pieces.append((L_mm, bcode, sh))
+        else:
+            remaining_pieces = pieces
+
+        wh_groups = Counter()
+        wh_meta = {}
+        unused_wh_counter = Counter()
+        used_wh_counter = Counter()
+        for wb_item in wh_bins:
+            if len(wb_item["cuts"]) > 0:
+                sig = tuple((l, bc, s, q) for (l, bc, s), q in sorted(wb_item["cuts"].items(), key=lambda x: (-x[0][0], x[0][1], x[0][2])))
+                key = (wb_item["wh_code"], wb_item["donor_len"], sig)
+                wh_groups[key] += 1
+                wh_meta[key] = (wb_item["rem"], wb_item["wh_source"])
+                used_wh_counter[(wb_item["wh_code"], d_val, wb_item["donor_len"], wb_item["wh_source"])] += 1
+            else:
+                unused_wh_counter[(wb_item["wh_code"], d_val, wb_item["donor_len"], wb_item["wh_source"])] += 1
+
+        for (wc, wd, wl, ws), cnt in sorted(used_wh_counter.items(), key=lambda x: (-x[0][2], x[0][0])):
+            tracker_used.append({"code": wc, "dia": wd, "len_mm": wl, "qty": cnt, "source": ws})
+        for (wc, wd, wl, ws), cnt in sorted(unused_wh_counter.items(), key=lambda x: (-x[0][2], x[0][0])):
+            tracker_remaining_old.append({"code": wc, "dia": wd, "len_mm": wl, "qty": cnt, "source": ws})
+
+        wh_pa_records = []
+        for idx_wh, ((wh_code, donor_len, sig), cnt) in enumerate(sorted(wh_groups.items(), key=lambda x: (-x[1], -x[0][1])), start=1):
+            final_rem, _ = wh_meta[(wh_code, donor_len, sig)]
+            wh_pa_records.append({
+                "pa_id": f"KHO-Ø{d_val}-{idx_wh:02d}",
+                "dia": d_val,
+                "donor_len": donor_len,
+                "n_bars": cnt,
+                "sig": sig,
+                "rem_mm": final_rem,
+                "reused_count": 0,
+                "child_pas": set(),
+                "is_offcut_source": True,
+                "is_warehouse_input": True,
+                "parent_pa": wh_code,
+            })
+
+        # ---- BƯỚC 1 & 2: CẮT PHẦN CÒN LẠI TRÊN CÂY PHÔI MỚI 11.7M + TẬN DỤNG ĐOẠN DƯ NỘI BỘ ----
+        primary_pieces = [p for p in remaining_pieces if p[0] > 3000]
+        secondary_pieces = [p for p in remaining_pieces if p[0] <= 3000]
 
         if not primary_pieces and secondary_pieces:
             max_l = secondary_pieces[0][0]
@@ -1655,6 +1821,7 @@ def optimize_cutting_explicit_sequential_reuse(
                 "reused_count": 0,
                 "child_pas": set(),
                 "is_offcut_source": False,
+                "is_warehouse_input": False,
                 "parent_pa": None,
             }
             s1_pa_records.append(rec)
@@ -1730,6 +1897,7 @@ def optimize_cutting_explicit_sequential_reuse(
                 "reused_count": 0,
                 "child_pas": set(),
                 "is_offcut_source": True,
+                "is_warehouse_input": False,
                 "parent_pa": parent_id,
             })
 
@@ -1747,16 +1915,22 @@ def optimize_cutting_explicit_sequential_reuse(
                 "reused_count": 0,
                 "child_pas": set(),
                 "is_offcut_source": False,
+                "is_warehouse_input": False,
                 "parent_pa": None,
             })
 
-        all_recs = s1_pa_records + reuse_pa_records + s2_new_records
+        all_recs = wh_pa_records + s1_pa_records + reuse_pa_records + s2_new_records
 
         stock_bars_total = sum(r["n_bars"] for r in all_recs if not r["is_offcut_source"])
-        stock_m_total = stock_bars_total * stock_mm / 1000.0
+        stock_m_new = stock_bars_total * stock_mm / 1000.0
+        warehouse_used_bars = sum(r["n_bars"] for r in wh_pa_records)
+        warehouse_used_m = sum(r["donor_len"] * r["n_bars"] for r in wh_pa_records) / 1000.0
+        stock_m_total = stock_m_new + warehouse_used_m
         finished_m_total = sum(sum(l * q for l, _, _, q in r["sig"]) * r["n_bars"] for r in all_recs) / 1000.0
         finished_bars_total = sum(sum(q for _, _, _, q in r["sig"]) * r["n_bars"] for r in all_recs)
-        reused_offcut_m_total = sum(sum(l * q for l, _, _, q in r["sig"]) * r["n_bars"] for r in reuse_pa_records) / 1000.0
+        reused_internal_m = sum(sum(l * q for l, _, _, q in r["sig"]) * r["n_bars"] for r in reuse_pa_records) / 1000.0
+        reused_wh_finished_m = sum(sum(l * q for l, _, _, q in r["sig"]) * r["n_bars"] for r in wh_pa_records) / 1000.0
+        reused_offcut_m_total = reused_internal_m + reused_wh_finished_m
 
         net_reusable_m = 0.0
         net_scrap_m = 0.0
@@ -1774,6 +1948,8 @@ def optimize_cutting_explicit_sequential_reuse(
             "coil_waste_pct": 0.0,
             "stock_bars": stock_bars_total,
             "stock_m": stock_m_total,
+            "warehouse_used_bars": warehouse_used_bars,
+            "warehouse_used_m": warehouse_used_m,
             "finished_m": finished_m_total,
             "finished_bars": finished_bars_total,
             "extra_splice_bars": extra_splice_bars - skipped_bars,
@@ -1785,15 +1961,27 @@ def optimize_cutting_explicit_sequential_reuse(
 
         for r in all_recs:
             cut_lengths_str = " + ".join(f"{q}×{l:,}" if q > 1 else f"{l:,}" for l, _, _, q in r["sig"])
+            cut_segments = []
+            for l, _, _, q in r["sig"]:
+                cut_segments.extend([l] * q)
             cut_detail_str = " + ".join(f"{q}×{l:,}[{bc}:{s}]" if q > 1 else f"{l:,}[{bc}:{s}]" for l, bc, s, q in r["sig"])
             pieces_per_bar = sum(q for _, _, _, q in r["sig"])
 
-            if r["is_offcut_source"]:
+            if r.get("is_warehouse_input"):
+                source_label = f"Kho phôi tồn {r['parent_pa']} ({r['donor_len']:,}mm)"
+            elif r["is_offcut_source"]:
                 source_label = f"Phôi dư {r['parent_pa']} ({r['donor_len']:,}mm)"
             else:
                 source_label = f"Cây gốc {stock_mm:,}mm"
 
-            if r["reused_count"] > 0:
+            if r.get("is_warehouse_input"):
+                if r["rem_mm"] >= reuse_min_mm:
+                    status = f"Cắt từ Kho cũ {r['parent_pa']} (dư lại {r['rem_mm']:,}mm -> lưu kho tiếp)"
+                elif r["rem_mm"] == 0:
+                    status = f"Cắt hết 100% từ Kho cũ {r['parent_pa']}"
+                else:
+                    status = f"Cắt từ Kho cũ {r['parent_pa']} (đầu mẩu {r['rem_mm']:,}mm)"
+            elif r["reused_count"] > 0:
                 children_str = ", ".join(sorted(r["child_pas"]))
                 if r["reused_count"] == r["n_bars"]:
                     status = f"Đã tận dụng toàn bộ {r['reused_count']} đoạn dư -> {children_str}"
@@ -1809,6 +1997,15 @@ def optimize_cutting_explicit_sequential_reuse(
                 status = f"Đầu mẩu hao hụt (< {reuse_min_mm:,}mm)"
 
             unconsumed_bars = r["n_bars"] - r["reused_count"]
+            is_wh_rem = (unconsumed_bars > 0 and r["rem_mm"] >= reuse_min_mm)
+            if is_wh_rem:
+                tracker_new_remnants.append({
+                    "code": f"PD-{r['pa_id']}",
+                    "dia": d_val,
+                    "len_mm": r["rem_mm"],
+                    "qty": unconsumed_bars,
+                    "source": f"Dư từ {r['pa_id']} ({cut_lengths_str})",
+                })
 
             pattern_rows.append({
                 "pa_id": r["pa_id"],
@@ -1820,14 +2017,58 @@ def optimize_cutting_explicit_sequential_reuse(
                 "pieces_per_bar": pieces_per_bar,
                 "unconsumed_bars": unconsumed_bars,
                 "cut_lengths": cut_lengths_str,
+                "cut_segments": cut_segments,
                 "cut_detail": cut_detail_str,
                 "rem_mm": r["rem_mm"],
                 "is_highlight": (r["reused_count"] > 0 or r["is_offcut_source"] or r["rem_mm"] >= reuse_min_mm),
-                "is_warehouse_remnant": (unconsumed_bars > 0 and r["rem_mm"] >= reuse_min_mm),
+                "is_warehouse_remnant": is_wh_rem,
+                "is_warehouse_input": bool(r.get("is_warehouse_input")),
                 "status": status,
             })
 
+    # Bảo toàn phôi kho của các đường kính Ø không xuất hiện trong đợt cắt này
+    for wd, w_list in sorted(wh_by_dia.items()):
+        if wd not in processed_dias:
+            for w_it in w_list:
+                tracker_remaining_old.append(dict(w_it))
+
+    if isinstance(warehouse_tracker, dict):
+        warehouse_tracker.clear()
+        warehouse_tracker["used"] = tracker_used
+        warehouse_tracker["remaining_old"] = tracker_remaining_old
+        warehouse_tracker["new_remnants"] = tracker_new_remnants
+        warehouse_tracker["merged_next"] = _merge_warehouse_items(tracker_remaining_old + tracker_new_remnants)
+        warehouse_tracker["reuse_min_mm"] = reuse_min_mm
+
     return summary_rows, pattern_rows
+
+
+def _merge_warehouse_items(items: list) -> list:
+    """Gộp các phôi dư cùng (Ø, chiều dài mm) để kho gọn gàng khi lưu qua nhiều đợt."""
+    merged = {}
+    order = []
+    for it in items or []:
+        try:
+            d_v = int(it.get("dia", 0) or 0)
+            l_v = int(it.get("len_mm", 0) or 0)
+            q_v = int(it.get("qty", 0) or 0)
+            if d_v <= 0 or l_v <= 0 or q_v <= 0:
+                continue
+            code = str(it.get("code", "") or f"PD-Ø{d_v}").strip()
+            src = str(it.get("source", "") or "").strip()
+            key = (d_v, l_v)
+            if key not in merged:
+                merged[key] = {"code": code, "dia": d_v, "len_mm": l_v, "qty": q_v, "source": src}
+                order.append(key)
+            else:
+                merged[key]["qty"] += q_v
+                if src and src not in merged[key]["source"]:
+                    merged[key]["source"] = (merged[key]["source"] + "; " + src).strip("; ")[:120]
+        except Exception:
+            continue
+    res = [merged[k] for k in order]
+    res.sort(key=lambda x: (x["dia"], -x["len_mm"]))
+    return res
 
 
 # ==============================================================================
@@ -3432,6 +3673,128 @@ def save_project_info(cfg: dict):
         pass
 
 
+LAST_EXPORT_WAREHOUSE_SNAPSHOT = {
+    "used": [],
+    "remaining_old": [],
+    "new_remnants": [],
+    "merged_next": [],
+    "reuse_min_mm": 1000,
+}
+
+
+def _get_warehouse_path() -> str:
+    return os.path.join(_get_app_base_dir(), "kho_phoi_du.json")
+
+
+def load_warehouse_remnants() -> list:
+    import json
+    p = _get_warehouse_path()
+    if not os.path.exists(p):
+        return []
+    try:
+        with open(p, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+        if not isinstance(raw, list):
+            return []
+        res = []
+        for idx, it in enumerate(raw):
+            if not isinstance(it, dict):
+                continue
+            d_v = int(it.get("dia", 0) or 0)
+            l_v = int(it.get("len_mm", 0) or 0)
+            q_v = int(it.get("qty", 0) or 0)
+            if d_v > 0 and l_v > 0 and q_v > 0:
+                res.append({
+                    "code": str(it.get("code", "") or f"PD-Ø{d_v}-{idx+1:02d}").strip(),
+                    "dia": d_v,
+                    "len_mm": l_v,
+                    "qty": q_v,
+                    "source": str(it.get("source", "") or "Kho lưu").strip(),
+                })
+        return res
+    except Exception:
+        return []
+
+
+def save_warehouse_remnants(items: list):
+    import json
+    p = _get_warehouse_path()
+    clean = []
+    for idx, it in enumerate(items or []):
+        try:
+            d_v = int(it.get("dia", 0) or 0)
+            l_v = int(it.get("len_mm", 0) or 0)
+            q_v = int(it.get("qty", 0) or 0)
+            if d_v > 0 and l_v > 0 and q_v > 0:
+                clean.append({
+                    "code": str(it.get("code", "") or f"PD-Ø{d_v}-{idx+1:02d}").strip(),
+                    "dia": d_v,
+                    "len_mm": l_v,
+                    "qty": q_v,
+                    "source": str(it.get("source", "") or "").strip(),
+                })
+        except Exception:
+            continue
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(clean, f, ensure_ascii=False, indent=2)
+
+
+def _get_cost_concrete_path() -> str:
+    return os.path.join(_get_app_base_dir(), "cost_concrete_config.json")
+
+
+def load_cost_concrete_config() -> dict:
+    import json
+    cfg = {
+        "coil_price": 16500,
+        "bar_price": 16800,
+        "labor_price": 4500,
+        "min_ratio": 50,
+        "max_ratio": 220,
+        "concrete_vols": {},
+    }
+    p = _get_cost_concrete_path()
+    if os.path.exists(p):
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                saved = json.load(f)
+            if isinstance(saved, dict):
+                for k in ("coil_price", "bar_price", "labor_price", "min_ratio", "max_ratio"):
+                    if k in saved and saved[k] is not None:
+                        cfg[k] = max(0, int(round(float(saved[k]))))
+                if isinstance(saved.get("concrete_vols"), dict):
+                    cfg["concrete_vols"] = {
+                        str(k): max(0.0, float(v))
+                        for k, v in saved["concrete_vols"].items()
+                        if v is not None
+                    }
+        except Exception:
+            pass
+    return cfg
+
+
+def save_cost_concrete_config(cfg: dict):
+    import json
+    p = _get_cost_concrete_path()
+    try:
+        clean = {
+            "coil_price": max(0, int(round(float(cfg.get("coil_price", 16500) or 0)))),
+            "bar_price": max(0, int(round(float(cfg.get("bar_price", 16800) or 0)))),
+            "labor_price": max(0, int(round(float(cfg.get("labor_price", 4500) or 0)))),
+            "min_ratio": max(0, int(round(float(cfg.get("min_ratio", 50) or 0)))),
+            "max_ratio": max(1, int(round(float(cfg.get("max_ratio", 220) or 220)))),
+            "concrete_vols": {
+                str(k): round(max(0.0, float(v)), 3)
+                for k, v in (cfg.get("concrete_vols") or {}).items()
+                if float(v or 0.0) > 0
+            },
+        }
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(clean, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+
 def _make_excel_logo_bytes(logo_path: str, max_h_px: int = 44):
     if not logo_path or not os.path.exists(logo_path):
         return None
@@ -3484,7 +3847,7 @@ def _write_excel_sign_block(ws, start_row: int, proj: dict, cols_tuple, font_nam
             ws[f"{c_start}{start_row+5}"].alignment = Alignment(horizontal="center", vertical="center")
 
 
-def export_components_to_workbook(components, source_label: str, out_xlsx_path: str, stock_mm: int = 11700, reuse_min_mm: int = 1000, separate_coil: bool = True, coil_waste_pct: float = 1.5, splice_mode: str = 'lap_40d', ordered_rows=None, project_info: dict = None, log_fn=print):
+def export_components_to_workbook(components, source_label: str, out_xlsx_path: str, stock_mm: int = 11700, reuse_min_mm: int = 1000, separate_coil: bool = True, coil_waste_pct: float = 1.5, splice_mode: str = 'lap_40d', ordered_rows=None, project_info: dict = None, warehouse_remnants=None, cost_cfg: dict = None, log_fn=print):
     if ordered_rows is not None:
         flat_rows = list(ordered_rows)
         if not flat_rows:
@@ -3523,6 +3886,7 @@ def export_components_to_workbook(components, source_label: str, out_xlsx_path: 
     ws2 = wb.create_sheet("Tong hop & Bieu do")
     ws_cut = wb.create_sheet("To hop cat - Phoi thep")
     ws_shop = wb.create_sheet("Phieu cat bai & Kho phoi du")
+    ws_cost = wb.create_sheet("Du toan & Ham luong")
 
     FONT_NAME = "Times New Roman"
     navy_fill = PatternFill("solid", fgColor="1B365D")
@@ -3903,7 +4267,7 @@ def export_components_to_workbook(components, source_label: str, out_xlsx_path: 
     ws2.page_setup.fitToWidth = 1
     ws2.page_setup.fitToHeight = 0
 
-    log_fn("Đang chạy thuật toán tối ưu tổ hợp cắt — tách thép cuộn, xử lý nối >11,7m & tận dụng đoạn dư...")
+    log_fn("Đang chạy thuật toán tối ưu tổ hợp cắt — ưu tiên Kho phôi dư, tách thép cuộn, xử lý nối >11,7m & tận dụng đoạn dư...")
     sum_rows, pat_rows = optimize_cutting_explicit_sequential_reuse(
         items_by_dia,
         stock_mm=stock_mm,
@@ -3912,13 +4276,20 @@ def export_components_to_workbook(components, source_label: str, out_xlsx_path: 
         coil_max_dia=8,
         coil_waste_pct=coil_waste_pct,
         splice_mode=splice_mode,
+        warehouse_remnants=warehouse_remnants,
+        warehouse_tracker=LAST_EXPORT_WAREHOUSE_SNAPSHOT,
     )
+    LAST_EXPORT_WAREHOUSE_SNAPSHOT["used_existing_warehouse"] = bool(warehouse_remnants)
+
+    tot_wh_bars = sum(int(ds.get("warehouse_used_bars", 0) or 0) for ds in sum_rows)
+    tot_wh_m = sum(float(ds.get("warehouse_used_m", 0.0) or 0.0) for ds in sum_rows)
+    wh_note_str = f" | Đã tận dụng Kho phôi cũ: {tot_wh_bars:,} đoạn ({tot_wh_m:,.2f} m)" if tot_wh_bars > 0 else ""
 
     splice_lbl_map = {"lap_40d": "Nối chồng 40d", "lap_30d": "Nối chồng 30d", "coupler": "Nối Coupler (0d)", "skip": "Tách riêng thanh > cây gốc"}
     coil_lbl = f"Tách thép cuộn ≤Ø8 (hao hụt {coil_waste_pct:.1f}%)" if separate_coil else "Gộp tất cả vào cây phôi"
 
     ws_cut.merge_cells("A1:O1")
-    ws_cut["A1"] = f"BẢNG TỔ HỢP CẮT — TẬN DỤNG ĐOẠN DƯ & ĐỐI SOÁT KHÓA CHÉO — {base_name}"
+    ws_cut["A1"] = f"BẢNG TỔ HỢP CẮT — TẬN DỤNG ĐOẠN DƯ & ĐỐI SOÁT KHÓA CHÉO — {title_suffix}"
     ws_cut["A1"].font = f_title
     ws_cut["A1"].alignment = Alignment(horizontal="left", vertical="center")
     ws_cut.row_dimensions[1].height = 24
@@ -3926,7 +4297,7 @@ def export_components_to_workbook(components, source_label: str, out_xlsx_path: 
     ws_cut.merge_cells("A2:O2")
     ws_cut["A2"] = (
         f"Phôi thép cây: {stock_mm:,} mm | Đoạn dư tận dụng: ≥ {reuse_min_mm:,} mm | "
-        f"Xử lý thanh > {stock_mm:,} mm: {splice_lbl_map.get(splice_mode, splice_mode)} | {coil_lbl}"
+        f"Xử lý thanh > {stock_mm:,} mm: {splice_lbl_map.get(splice_mode, splice_mode)} | {coil_lbl}{wh_note_str}"
     )
     ws_cut["A2"].font = f_subtitle
     ws_cut["A2"].alignment = Alignment(horizontal="left", vertical="center")
@@ -3962,6 +4333,7 @@ def export_components_to_workbook(components, source_label: str, out_xlsx_path: 
 
     stock_m_per_bar = stock_mm / 1000.0
     coil_fill = PatternFill("solid", fgColor="EFF6FF")
+    wh_in_fill = PatternFill("solid", fgColor="E0F2FE")
     for idx_d, ds in enumerate(sum_rows):
         r = s3_t1_start + idx_d
         ws_cut.row_dimensions[r].height = 19
@@ -3972,7 +4344,11 @@ def export_components_to_workbook(components, source_label: str, out_xlsx_path: 
             c_loss = float(ds.get("coil_waste_pct", 1.5)) / 100.0
             ws_cut.cell(row=r, column=3, value=f"=ROUND(D{r}*(1+{c_loss:.4f}), 2)").number_format = "#,##0.00"
         else:
-            ws_cut.cell(row=r, column=3, value=f"=B{r}*{stock_m_per_bar}").number_format = "#,##0.00"
+            wh_m_val = round(float(ds.get("warehouse_used_m", 0.0) or 0.0), 2)
+            if wh_m_val > 0:
+                ws_cut.cell(row=r, column=3, value=f"=B{r}*{stock_m_per_bar}+{wh_m_val:.2f}").number_format = "#,##0.00"
+            else:
+                ws_cut.cell(row=r, column=3, value=f"=B{r}*{stock_m_per_bar}").number_format = "#,##0.00"
         ws_cut.cell(row=r, column=4, value=f"=SUMIF($B${s3_t2_start}:$B${s3_t2_end}, A{r}, $I${s3_t2_start}:$I${s3_t2_end})").number_format = "#,##0.00"
         ws_cut.cell(row=r, column=5, value=round(ds["reused_offcut_m"], 2)).number_format = "#,##0.00"
         ws_cut.cell(row=r, column=6, value=round(ds["net_reusable_m"], 2)).number_format = "#,##0.00"
@@ -4030,7 +4406,7 @@ def export_components_to_workbook(components, source_label: str, out_xlsx_path: 
     for idx_p, pr in enumerate(pat_rows):
         r = s3_t2_start + idx_p
         ws_cut.row_dimensions[r].height = 19
-        zf = coil_fill if pr.get("is_coil") else (reuse_fill if pr["is_highlight"] else (zebra_even if (idx_p % 2 == 1) else zebra_odd))
+        zf = coil_fill if pr.get("is_coil") else (wh_in_fill if pr.get("is_warehouse_input") else (reuse_fill if pr["is_highlight"] else (zebra_even if (idx_p % 2 == 1) else zebra_odd)))
         ws_cut.cell(row=r, column=1, value=pr["pa_id"])
         ws_cut.cell(row=r, column=2, value=pr["dia"]).number_format = "0"
         ws_cut.cell(row=r, column=3, value=pr["source_label"])
@@ -4078,14 +4454,15 @@ def export_components_to_workbook(components, source_label: str, out_xlsx_path: 
     ws_cut.page_setup.fitToWidth = 1
     ws_cut.page_setup.fitToHeight = 0
 
-    ws_shop.merge_cells("A1:I1")
-    ws_shop["A1"] = f"PHIẾU GIAO CẮT THÉP TẠI BÃI & KHO PHÔI DƯ LUÂN CHUYỂN — {base_name}"
+    # ---- SHEET 4: PHIẾU CẮT BÃI CÓ SƠ ĐỒ THANH CẮT MÀU & KHO PHÔI DƯ ----
+    ws_shop.merge_cells("A1:J1")
+    ws_shop["A1"] = f"PHIẾU GIAO CẮT THÉP TẠI BÃI & KHO PHÔI DƯ LUÂN CHUYỂN — {title_suffix}"
     ws_shop["A1"].font = f_title
     ws_shop["A1"].alignment = Alignment(horizontal="left", vertical="center")
     ws_shop.row_dimensions[1].height = 24
 
-    ws_shop.merge_cells("A2:I2")
-    ws_shop["A2"] = f"Bản in gọn cho tổ đội bãi: Phần A — Kho phôi dư ≥ {reuse_min_mm:,} mm lưu kho luân chuyển | Phần B — Phiếu lệnh cắt thép theo lô"
+    ws_shop.merge_cells("A2:J2")
+    ws_shop["A2"] = f"{meta_prefix}Phần A — Kho phôi dư ≥ {reuse_min_mm:,} mm lưu kho luân chuyển | Phần B — Phiếu lệnh cắt thép kèm Sơ đồ thanh cắt màu tỷ lệ{wh_note_str}"
     ws_shop["A2"].font = f_subtitle
     ws_shop["A2"].alignment = Alignment(horizontal="left", vertical="center")
     ws_shop.row_dimensions[2].height = 18
@@ -4098,18 +4475,22 @@ def export_components_to_workbook(components, source_label: str, out_xlsx_path: 
     sh_a_hdr = 5
     ws_shop.row_dimensions[sh_a_hdr].height = 24
     sh_a_headers = ["STT", "Mã phôi dư", "Đường kính\nØ (mm)", "Chiều dài 1\nđoạn dư (mm)", "Số lượng\nđoạn dư", "Tổng chiều\ndài dư (m)", "Trọng lượng\nphôi dư (kg)", "Nguồn gốc cắt", "Ghi chú cấp phát đợt sau"]
+    ws_shop.merge_cells(f"I{sh_a_hdr}:J{sh_a_hdr}")
     for idx_h, h_txt in enumerate(sh_a_headers, start=1):
         c = ws_shop.cell(row=sh_a_hdr, column=idx_h, value=h_txt)
         c.font = f_hdr
         c.fill = sub_navy_fill
         c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
         c.border = b_hdr
+    ws_shop.cell(row=sh_a_hdr, column=10).fill = sub_navy_fill
+    ws_shop.cell(row=sh_a_hdr, column=10).border = b_hdr
 
     sh_a_start = 6
     if rem_items:
         for idx_r, pr in enumerate(rem_items):
             r = sh_a_start + idx_r
             ws_shop.row_dimensions[r].height = 19
+            ws_shop.merge_cells(f"I{r}:J{r}")
             ws_shop.cell(row=r, column=1, value=idx_r + 1).number_format = "0"
             ws_shop.cell(row=r, column=2, value=f"PD-{pr['pa_id']}")
             ws_shop.cell(row=r, column=3, value=pr["dia"]).number_format = "0"
@@ -4119,7 +4500,7 @@ def export_components_to_workbook(components, source_label: str, out_xlsx_path: 
             ws_shop.cell(row=r, column=7, value=f"=F{r}*PI()*(C{r}^2)/4*0.00785").number_format = "#,##0.00"
             ws_shop.cell(row=r, column=8, value=f"Dư từ PA {pr['pa_id']} ({pr['cut_lengths']})")
             ws_shop.cell(row=r, column=9, value="Sẵn sàng cắt thép đai / thép cấu tạo / thanh ngắn đợt sau")
-            for cc in range(1, 10):
+            for cc in range(1, 11):
                 cell = ws_shop.cell(row=r, column=cc)
                 cell.font = f_data
                 cell.fill = reuse_fill
@@ -4128,7 +4509,7 @@ def export_components_to_workbook(components, source_label: str, out_xlsx_path: 
         sh_a_end = sh_a_start + len(rem_items) - 1
     else:
         ws_shop.row_dimensions[sh_a_start].height = 19
-        ws_shop.merge_cells(f"A{sh_a_start}:I{sh_a_start}")
+        ws_shop.merge_cells(f"A{sh_a_start}:J{sh_a_start}")
         ws_shop[f"A{sh_a_start}"] = f"Không còn đoạn dư ≥ {reuse_min_mm:,} mm lưu kho (toàn bộ đoạn dư đã được tận dụng hết)."
         ws_shop[f"A{sh_a_start}"].font = f_data
         sh_a_end = sh_a_start
@@ -4136,6 +4517,7 @@ def export_components_to_workbook(components, source_label: str, out_xlsx_path: 
     sh_a_tot = sh_a_end + 1
     ws_shop.row_dimensions[sh_a_tot].height = 21
     ws_shop.merge_cells(f"A{sh_a_tot}:D{sh_a_tot}")
+    ws_shop.merge_cells(f"I{sh_a_tot}:J{sh_a_tot}")
     ws_shop[f"A{sh_a_tot}"] = "TỔNG PHÔI DƯ LƯU KHO LUÂN CHUYỂN"
     if rem_items:
         ws_shop[f"E{sh_a_tot}"] = f"=SUM(E{sh_a_start}:E{sh_a_end})"
@@ -4148,7 +4530,7 @@ def export_components_to_workbook(components, source_label: str, out_xlsx_path: 
     ws_shop[f"E{sh_a_tot}"].number_format = "#,##0"
     ws_shop[f"F{sh_a_tot}"].number_format = "#,##0.00"
     ws_shop[f"G{sh_a_tot}"].number_format = "#,##0.00"
-    for cc in range(1, 10):
+    for cc in range(1, 11):
         cell = ws_shop.cell(row=sh_a_tot, column=cc)
         cell.font = f_total
         cell.fill = total_fill
@@ -4156,13 +4538,21 @@ def export_components_to_workbook(components, source_label: str, out_xlsx_path: 
         cell.alignment = Alignment(horizontal="right" if cc in (6, 7) else "center", vertical="center")
 
     sh_b_title = sh_a_tot + 2
-    ws_shop[f"A{sh_b_title}"] = f"B. PHIẾU LỆNH CẮT THÉP NGOÀI BÃI GIA CÔNG ({len(pat_rows)} LỆNH CẮT)"
+    ws_shop.merge_cells(f"A{sh_b_title}:J{sh_b_title}")
+    ws_shop[f"A{sh_b_title}"] = (
+        f"B. PHIẾU LỆNH CẮT THÉP NGOÀI BÃI GIA CÔNG ({len(pat_rows)} LỆNH CẮT)  —  "
+        "Chú thích sơ đồ màu: [Xanh dương/Ngọc = Đoạn cắt]  [Vàng cam = Phôi dư lưu kho]  [Đỏ = Đầu mẩu hao hụt]"
+    )
     ws_shop[f"A{sh_b_title}"].font = Font(name=FONT_NAME, size=11, bold=True, color="1B365D")
     ws_shop.row_dimensions[sh_b_title].height = 20
 
     sh_b_hdr = sh_b_title + 1
-    ws_shop.row_dimensions[sh_b_hdr].height = 24
-    sh_b_headers = ["Lệnh\ncắt", "Ø\n(mm)", "Lấy phôi từ", "SL cây /\nđoạn lấy", "Quy cách cắt trên mỗi cây (mm)", "Cấu kiện & Số hiệu nhận thép", "Đoạn dư\ncuối (mm)", "Xử lý đoạn dư", "Tổ đội ký\nxác nhận"]
+    ws_shop.row_dimensions[sh_b_hdr].height = 26
+    sh_b_headers = [
+        "Lệnh\ncắt", "Ø\n(mm)", "Lấy phôi từ", "SL cây /\nđoạn lấy",
+        "Quy cách cắt trên mỗi cây (mm)", "Cấu kiện & Số hiệu nhận thép",
+        "Đoạn dư\ncuối (mm)", "Xử lý đoạn dư", "Sơ đồ thanh cắt có màu\n(tỷ lệ trực quan)", "Tổ đội ký\nxác nhận"
+    ]
     for idx_h, h_txt in enumerate(sh_b_headers, start=1):
         c = ws_shop.cell(row=sh_b_hdr, column=idx_h, value=h_txt)
         c.font = f_hdr
@@ -4170,11 +4560,13 @@ def export_components_to_workbook(components, source_label: str, out_xlsx_path: 
         c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
         c.border = b_hdr
 
+    log_fn(f"Đang vẽ sơ đồ thanh cắt có màu cho {len(pat_rows)} lệnh cắt (Sheet 4)...")
+    cut_bar_png_cache = {}
     sh_b_start = sh_b_hdr + 1
     for idx_p, pr in enumerate(pat_rows):
         r = sh_b_start + idx_p
-        ws_shop.row_dimensions[r].height = 19
-        zf = reuse_fill if pr["is_highlight"] else (zebra_even if (idx_p % 2 == 1) else zebra_odd)
+        ws_shop.row_dimensions[r].height = 25.5
+        zf = coil_fill if pr.get("is_coil") else (wh_in_fill if pr.get("is_warehouse_input") else (reuse_fill if pr["is_highlight"] else (zebra_even if (idx_p % 2 == 1) else zebra_odd)))
         ws_shop.cell(row=r, column=1, value=pr["pa_id"])
         ws_shop.cell(row=r, column=2, value=pr["dia"]).number_format = "0"
         ws_shop.cell(row=r, column=3, value=pr["source_label"])
@@ -4184,14 +4576,27 @@ def export_components_to_workbook(components, source_label: str, out_xlsx_path: 
         ws_shop.cell(row=r, column=7, value=pr["rem_mm"]).number_format = "#,##0"
         ws_shop.cell(row=r, column=8, value=pr["status"])
         ws_shop.cell(row=r, column=9, value="")
-        for cc in range(1, 10):
+        ws_shop.cell(row=r, column=10, value="")
+        for cc in range(1, 11):
             cell = ws_shop.cell(row=r, column=cc)
             cell.font = f_data
             cell.fill = zf
             cell.border = Border(left=thin_grey, right=thin_grey, top=thin_grey, bottom=thin_grey)
             cell.alignment = Alignment(horizontal="left" if cc in (3, 5, 6, 8) else "center", vertical="center")
 
-    shop_widths = {1: 11, 2: 12, 3: 24, 4: 13, 5: 28, 6: 38, 7: 13, 8: 34, 9: 16}
+        bar_key = (int(pr["donor_len"] or 0), tuple(pr.get("cut_segments") or []), int(pr["rem_mm"] or 0), int(reuse_min_mm), bool(pr.get("is_coil")))
+        if bar_key not in cut_bar_png_cache:
+            cut_bar_png_cache[bar_key] = render_cutting_bar_bytes(
+                donor_len=bar_key[0], cut_segments=bar_key[1], rem_mm=bar_key[2], reuse_min_mm=bar_key[3], is_coil=bar_key[4]
+            ).getvalue()
+        img_bar = OpenpyxlImage(io.BytesIO(cut_bar_png_cache[bar_key]))
+        img_bar.anchor = OneCellAnchor(
+            _from=AnchorMarker(col=8, colOff=38100, row=r - 1, rowOff=38100),
+            ext=XDRPositiveSize2D(cx=220 * 9525, cy=24 * 9525),
+        )
+        ws_shop.add_image(img_bar)
+
+    shop_widths = {1: 11, 2: 8, 3: 24, 4: 11, 5: 25, 6: 34, 7: 11, 8: 30, 9: 33, 10: 14}
     for c_idx, w in shop_widths.items():
         ws_shop.column_dimensions[get_column_letter(c_idx)].width = w
     ws_shop.page_setup.orientation = ws_shop.ORIENTATION_LANDSCAPE
@@ -4200,11 +4605,269 @@ def export_components_to_workbook(components, source_label: str, out_xlsx_path: 
     ws_shop.page_setup.fitToWidth = 1
     ws_shop.page_setup.fitToHeight = 0
 
+    # ---- SHEET 5: DỰ TOÁN CHI PHÍ THÉP & KIỂM SOÁT HÀM LƯỢNG (kg/m³) ----
+    log_fn("Đang tạo Sheet 5 — Dự toán chi phí thép, tiết kiệm kho phôi & kiểm soát hàm lượng (kg/m³)...")
+    ccfg = cost_cfg if isinstance(cost_cfg, dict) else load_cost_concrete_config()
+    coil_price = int(ccfg.get("coil_price", 16500) or 0)
+    bar_price = int(ccfg.get("bar_price", 16800) or 0)
+    labor_price = int(ccfg.get("labor_price", 4500) or 0)
+    min_ratio = int(ccfg.get("min_ratio", 50) or 50)
+    max_ratio = int(ccfg.get("max_ratio", 220) or 220)
+    conc_vols = ccfg.get("concrete_vols") or {}
+
+    input_blue_fill = PatternFill("solid", fgColor="DBEAFE")
+    kpi_fill = PatternFill("solid", fgColor="F8FAFC")
+    kpi_green_fill = PatternFill("solid", fgColor="DCFCE7")
+    kpi_amber_fill = PatternFill("solid", fgColor="FEF3C7")
+    f_input = Font(name=FONT_NAME, size=10, bold=True, color="1D4ED8")
+    f_kpi_lbl = Font(name=FONT_NAME, size=9, bold=True, color="475569")
+    f_kpi_val = Font(name=FONT_NAME, size=11, bold=True, color="1B365D")
+
+    ws_cost.merge_cells("A1:K1")
+    ws_cost["A1"] = f"DỰ TOÁN CHI PHÍ CỐT THÉP & KIỂM SOÁT HÀM LƯỢNG (kg/m³) — {title_suffix}"
+    ws_cost["A1"].font = f_title
+    ws_cost["A1"].alignment = Alignment(horizontal="left", vertical="center")
+    ws_cost.row_dimensions[1].height = 24
+
+    ws_cost.merge_cells("A2:K2")
+    ws_cost["A2"] = f"{meta_prefix}Liên kết công thức tự động với Sheet 2 & Sheet 3 — Có thể sửa trực tiếp các ô màu xanh dương (đơn giá & thể tích bê tông)"
+    ws_cost["A2"].font = f_subtitle
+    ws_cost["A2"].alignment = Alignment(horizontal="left", vertical="center")
+    ws_cost.row_dimensions[2].height = 18
+    if logo_pack:
+        l_bytes, lw, lh = logo_pack
+        l_img5 = OpenpyxlImage(io.BytesIO(l_bytes))
+        l_img5.anchor = OneCellAnchor(_from=AnchorMarker(col=9, colOff=0, row=0, rowOff=12700), ext=XDRPositiveSize2D(cx=lw * 9525, cy=lh * 9525))
+        ws_cost.add_image(l_img5)
+
+    ws_cost["A4"] = "0. THÔNG SỐ ĐƠN GIÁ & NGƯỠNG KIỂM SOÁT ĐẦU VÀO (SỬA TRỰC TIẾP TRÊN EXCEL)"
+    ws_cost["A4"].font = Font(name=FONT_NAME, size=11, bold=True, color="1B365D")
+    ws_cost.row_dimensions[4].height = 20
+
+    ws_cost.row_dimensions[5].height = 22
+    ws_cost.row_dimensions[6].height = 22
+    param_blocks = [
+        ("A", "B", "Đơn giá thép cuộn ≤Ø8\n(VNĐ/kg)", coil_price, "#,##0"),
+        ("C", "D", "Đơn giá thép cây ≥Ø10\n(VNĐ/kg)", bar_price, "#,##0"),
+        ("E", "F", "Nhân công GC & LĐ\n(VNĐ/kg)", labor_price, "#,##0"),
+        ("G", "H", "Ngưỡng hàm lượng thấp\n(kg/m³)", min_ratio, "#,##0"),
+        ("I", "J", "Ngưỡng hàm lượng cao\n(kg/m³)", max_ratio, "#,##0"),
+    ]
+    for c_st, c_en, p_lbl, p_val, p_fmt in param_blocks:
+        ws_cost.merge_cells(f"{c_st}5:{c_en}5")
+        ws_cost.merge_cells(f"{c_st}6:{c_en}6")
+        ws_cost[f"{c_st}5"] = p_lbl
+        ws_cost[f"{c_st}6"] = p_val
+        ws_cost[f"{c_st}6"].number_format = p_fmt
+        for c_let in (c_st, c_en):
+            h_c = ws_cost[f"{c_let}5"]
+            h_c.font = f_hdr
+            h_c.fill = sub_navy_fill
+            h_c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            h_c.border = b_hdr
+            v_c = ws_cost[f"{c_let}6"]
+            v_c.font = f_input
+            v_c.fill = input_blue_fill
+            v_c.alignment = Alignment(horizontal="center", vertical="center")
+            v_c.border = Border(left=thin_grey, right=thin_grey, top=thin_grey, bottom=med_navy)
+
+    ws_cost["K5"] = "Đơn vị tiền"
+    ws_cost["K5"].font = f_hdr
+    ws_cost["K5"].fill = sub_navy_fill
+    ws_cost["K5"].alignment = Alignment(horizontal="center", vertical="center")
+    ws_cost["K5"].border = b_hdr
+    ws_cost["K6"] = "VNĐ"
+    ws_cost["K6"].font = f_total
+    ws_cost["K6"].fill = total_fill
+    ws_cost["K6"].alignment = Alignment(horizontal="center", vertical="center")
+    ws_cost["K6"].border = Border(left=thin_grey, right=thin_grey, top=thin_grey, bottom=med_navy)
+
+    # Bảng 1: Dự toán chi phí theo Ø
+    ws_cost["A8"] = "1. DỰ TOÁN CHI PHÍ VẬT TƯ THÉP, NHÂN CÔNG & HAO HỤT THEO ĐƯỜNG KÍNH Ø"
+    ws_cost["A8"].font = Font(name=FONT_NAME, size=11, bold=True, color="1B365D")
+    ws_cost.row_dimensions[8].height = 20
+
+    c1_hdr = 9
+    ws_cost.row_dimensions[c1_hdr].height = 28
+    c1_headers = [
+        "Ø\n(mm)", "Chủng\nloại", "KL thành phẩm\n(kg)", "KL phôi cắt\n(kg)",
+        "KL kho cũ\ntận dụng (kg)", "KL cần mua\nmới (kg)", "KL hao hụt\n(kg)",
+        "Đơn giá VT\n(VNĐ/kg)", "Thành tiền mua\nthép mới (VNĐ)", "Chi phí nhân\ncông (VNĐ)", "Tổng chi phí\n(VNĐ)"
+    ]
+    for idx_h, h_txt in enumerate(c1_headers, start=1):
+        c = ws_cost.cell(row=c1_hdr, column=idx_h, value=h_txt)
+        c.font = f_hdr
+        c.fill = navy_fill
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        c.border = b_hdr
+
+    c1_start = 10
+    c1_end = max(c1_start, c1_start + len(sum_rows) - 1)
+    c1_tot = c1_end + 1
+    for idx_d, ds in enumerate(sum_rows):
+        r = c1_start + idx_d
+        s3_r = s3_t1_start + idx_d
+        ws_cost.row_dimensions[r].height = 20
+        zf = coil_fill if ds.get("is_coil") else (zebra_even if (idx_d % 2 == 1) else zebra_odd)
+        wh_used_kg = round(float(ds.get("warehouse_used_m", 0.0) or 0.0) * math.pi * (ds["dia"] ** 2) / 4.0 * 0.00785, 2)
+
+        ws_cost.cell(row=r, column=1, value=f"='To hop cat - Phoi thep'!A{s3_r}").number_format = "0"
+        ws_cost.cell(row=r, column=2, value="Thép cuộn" if ds.get("is_coil") else "Thép cây")
+        ws_cost.cell(row=r, column=3, value=f"='To hop cat - Phoi thep'!I{s3_r}").number_format = "#,##0.00"
+        ws_cost.cell(row=r, column=4, value=f"='To hop cat - Phoi thep'!H{s3_r}").number_format = "#,##0.00"
+        ws_cost.cell(row=r, column=5, value=wh_used_kg).number_format = "#,##0.00"
+        ws_cost.cell(row=r, column=6, value=f"=MAX(0, D{r}-E{r})").number_format = "#,##0.00"
+        ws_cost.cell(row=r, column=7, value=f"='To hop cat - Phoi thep'!J{s3_r}").number_format = "#,##0.00"
+        ws_cost.cell(row=r, column=8, value=f'=IF(B{r}="Thép cuộn", $A$6, $C$6)').number_format = "#,##0"
+        ws_cost.cell(row=r, column=9, value=f"=ROUND(F{r}*H{r}, 0)").number_format = "#,##0"
+        ws_cost.cell(row=r, column=10, value=f"=ROUND(C{r}*$E$6, 0)").number_format = "#,##0"
+        ws_cost.cell(row=r, column=11, value=f"=I{r}+J{r}").number_format = "#,##0"
+        for cc in range(1, 12):
+            cell = ws_cost.cell(row=r, column=cc)
+            cell.font = f_total if cc == 11 else f_data
+            cell.fill = zf
+            cell.border = Border(left=thin_grey, right=thin_grey, top=thin_grey, bottom=thin_grey)
+            cell.alignment = Alignment(horizontal="right" if cc >= 3 else "center", vertical="center")
+
+    ws_cost.row_dimensions[c1_tot].height = 22
+    ws_cost.merge_cells(f"A{c1_tot}:B{c1_tot}")
+    ws_cost[f"A{c1_tot}"] = "TỔNG CỘNG"
+    for col_i in (3, 4, 5, 6, 7, 9, 10, 11):
+        col_l = get_column_letter(col_i)
+        ws_cost[f"{col_l}{c1_tot}"] = f"=SUM({col_l}{c1_start}:{col_l}{c1_end})"
+    ws_cost[f"H{c1_tot}"] = f"=IF(F{c1_tot}>0, ROUND(I{c1_tot}/F{c1_tot}, 0), 0)"
+    for col_c, fmt in [(3, "#,##0.00"), (4, "#,##0.00"), (5, "#,##0.00"), (6, "#,##0.00"), (7, "#,##0.00"),
+                       (8, "#,##0"), (9, "#,##0"), (10, "#,##0"), (11, "#,##0")]:
+        ws_cost.cell(row=c1_tot, column=col_c).number_format = fmt
+    for cc in range(1, 12):
+        cell = ws_cost.cell(row=c1_tot, column=cc)
+        cell.font = f_total
+        cell.fill = total_fill
+        cell.border = b_total
+        cell.alignment = Alignment(horizontal="right" if cc >= 3 else "center", vertical="center")
+
+    # Thanh KPI tổng quan tài chính
+    kpi_r = c1_tot + 2
+    ws_cost.row_dimensions[kpi_r].height = 18
+    ws_cost.row_dimensions[kpi_r + 1].height = 23
+    kpi_specs = [
+        ("A", "C", "TỔNG CHI PHÍ DỰ KIẾN (VNĐ)", f"=K{c1_tot}", "#,##0", kpi_fill),
+        ("D", "F", "GIÁ TRỊ HAO HỤT CẮT (VNĐ)", f"=ROUND(SUMPRODUCT(G{c1_start}:G{c1_end}, H{c1_start}:H{c1_end}), 0)", "#,##0", kpi_amber_fill),
+        ("G", "I", "TIẾT KIỆM NHỜ KHO PHÔI CŨ (VNĐ)", f"=ROUND(SUMPRODUCT(E{c1_start}:E{c1_end}, H{c1_start}:H{c1_end}), 0)", "#,##0", kpi_green_fill),
+        ("J", "K", "ĐƠN GIÁ BQ / kg TP (VNĐ/kg)", f"=IF(C{c1_tot}>0, ROUND(K{c1_tot}/C{c1_tot}, 0), 0)", "#,##0", kpi_fill),
+    ]
+    for c_st, c_en, k_lbl, k_fml, k_fmt, k_bg in kpi_specs:
+        ws_cost.merge_cells(f"{c_st}{kpi_r}:{c_en}{kpi_r}")
+        ws_cost.merge_cells(f"{c_st}{kpi_r+1}:{c_en}{kpi_r+1}")
+        ws_cost[f"{c_st}{kpi_r}"] = k_lbl
+        ws_cost[f"{c_st}{kpi_r+1}"] = k_fml
+        ws_cost[f"{c_st}{kpi_r+1}"].number_format = k_fmt
+        s_col_i = openpyxl.utils.column_index_from_string(c_st)
+        e_col_i = openpyxl.utils.column_index_from_string(c_en)
+        for ci in range(s_col_i, e_col_i + 1):
+            c_top = ws_cost.cell(row=kpi_r, column=ci)
+            c_top.font = f_kpi_lbl
+            c_top.fill = k_bg
+            c_top.alignment = Alignment(horizontal="center", vertical="center")
+            c_top.border = Border(left=thin_grey, right=thin_grey, top=med_navy)
+            c_bot = ws_cost.cell(row=kpi_r + 1, column=ci)
+            c_bot.font = f_kpi_val
+            c_bot.fill = k_bg
+            c_bot.alignment = Alignment(horizontal="center", vertical="center")
+            c_bot.border = Border(left=thin_grey, right=thin_grey, bottom=med_navy)
+
+    # Bảng 2: Kiểm soát hàm lượng cốt thép theo cấu kiện (kg/m³)
+    c2_title = kpi_r + 3
+    ws_cost[f"A{c2_title}"] = f"2. KIỂM SOÁT HÀM LƯỢNG CỐT THÉP THEO TỪNG CẤU KIỆN ({len(components)} CẤU KIỆN — kg/m³ BÊ TÔNG)"
+    ws_cost[f"A{c2_title}"].font = Font(name=FONT_NAME, size=11, bold=True, color="1B365D")
+    ws_cost.row_dimensions[c2_title].height = 20
+
+    c2_hdr = c2_title + 1
+    ws_cost.row_dimensions[c2_hdr].height = 28
+    ws_cost.merge_cells(f"B{c2_hdr}:C{c2_hdr}")
+    ws_cost.merge_cells(f"H{c2_hdr}:I{c2_hdr}")
+    c2_hdr_map = {
+        1: "STT", 2: "Cấu kiện", 4: "SL\ncấu kiện", 5: "Tổng KL\nthép (kg)",
+        6: "Thể tích BT\n(m³) [Nhập]", 7: "Hàm lượng\n(kg/m³)", 8: "Đánh giá hàm lượng\n(so ngưỡng)",
+        10: "Chi phí thép\nước tính (VNĐ)", 11: "Chi phí / 1m³ BT\n(VNĐ/m³)",
+    }
+    for col_i, h_txt in c2_hdr_map.items():
+        ws_cost.cell(row=c2_hdr, column=col_i, value=h_txt)
+    for cc in range(1, 12):
+        cell = ws_cost.cell(row=c2_hdr, column=cc)
+        cell.font = f_hdr
+        cell.fill = navy_fill
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.border = b_hdr
+
+    c2_start = c2_hdr + 1
+    c2_end = max(c2_start, c2_start + len(components) - 1)
+    c2_tot = c2_end + 1
+    for idx_c, comp in enumerate(components):
+        r = c2_start + idx_c
+        s2_r = t2_start + idx_c
+        ws_cost.row_dimensions[r].height = 20
+        zf = zebra_even if (idx_c % 2 == 1) else zebra_odd
+        ws_cost.merge_cells(f"B{r}:C{r}")
+        ws_cost.merge_cells(f"H{r}:I{r}")
+
+        v_bt = float(conc_vols.get(comp["disp_name"], conc_vols.get(comp.get("beam_code", ""), 0.0)) or 0.0)
+        ws_cost.cell(row=r, column=1, value=idx_c + 1).number_format = "0"
+        ws_cost.cell(row=r, column=2, value=f"='Tong hop & Bieu do'!B{s2_r}")
+        ws_cost.cell(row=r, column=4, value=f"='Tong hop & Bieu do'!C{s2_r}").number_format = "#,##0"
+        ws_cost.cell(row=r, column=5, value=f"='Tong hop & Bieu do'!G{s2_r}").number_format = "#,##0.00"
+        ws_cost.cell(row=r, column=6, value=round(v_bt, 3)).number_format = "#,##0.00"
+        ws_cost.cell(row=r, column=7, value=f"=IF(F{r}>0, E{r}/F{r}, 0)").number_format = "#,##0.0"
+        ws_cost.cell(row=r, column=8, value=f'=IF(F{r}<=0, "Nhập V bê tông (m³)", IF(G{r}>$I$6, "⚠ Cao (> ngưỡng)", IF(G{r}<$G$6, "⚠ Thấp (< ngưỡng)", "✓ Hợp lý")))')
+        ws_cost.cell(row=r, column=10, value=f"=IF($C${c1_tot}>0, ROUND(E{r}*($K${c1_tot}/$C${c1_tot}), 0), 0)").number_format = "#,##0"
+        ws_cost.cell(row=r, column=11, value=f"=IF(F{r}>0, ROUND(J{r}/F{r}, 0), 0)").number_format = "#,##0"
+
+        for cc in range(1, 12):
+            cell = ws_cost.cell(row=r, column=cc)
+            cell.font = f_input if cc == 6 else (f_total if cc == 7 else f_data)
+            cell.fill = input_blue_fill if cc == 6 else zf
+            cell.border = Border(left=thin_grey, right=thin_grey, top=thin_grey, bottom=thin_grey)
+            cell.alignment = Alignment(
+                horizontal="left" if cc in (2, 3) else ("right" if cc in (5, 6, 7, 10, 11) else "center"),
+                vertical="center",
+            )
+
+    ws_cost.row_dimensions[c2_tot].height = 22
+    ws_cost.merge_cells(f"A{c2_tot}:C{c2_tot}")
+    ws_cost.merge_cells(f"H{c2_tot}:I{c2_tot}")
+    ws_cost[f"A{c2_tot}"] = f"TỔNG CỘNG / BÌNH QUÂN ({len(components)} CẤU KIỆN)"
+    ws_cost[f"D{c2_tot}"] = f"=SUM(D{c2_start}:D{c2_end})"
+    ws_cost[f"E{c2_tot}"] = f"=SUM(E{c2_start}:E{c2_end})"
+    ws_cost[f"F{c2_tot}"] = f"=SUM(F{c2_start}:F{c2_end})"
+    ws_cost[f"G{c2_tot}"] = f"=IF(F{c2_tot}>0, E{c2_tot}/F{c2_tot}, 0)"
+    ws_cost[f"H{c2_tot}"] = f'=IF(F{c2_tot}<=0, "Chưa nhập tổng V bê tông", IF(G{c2_tot}>$I$6, "⚠ Hàm lượng TB cao", IF(G{c2_tot}<$G$6, "⚠ Hàm lượng TB thấp", "✓ Hàm lượng TB hợp lý")))'
+    ws_cost[f"J{c2_tot}"] = f"=SUM(J{c2_start}:J{c2_end})"
+    ws_cost[f"K{c2_tot}"] = f"=IF(F{c2_tot}>0, ROUND(J{c2_tot}/F{c2_tot}, 0), 0)"
+    for col_c, fmt in [(4, "#,##0"), (5, "#,##0.00"), (6, "#,##0.00"), (7, "#,##0.0"), (10, "#,##0"), (11, "#,##0")]:
+        ws_cost.cell(row=c2_tot, column=col_c).number_format = fmt
+    for cc in range(1, 12):
+        cell = ws_cost.cell(row=c2_tot, column=cc)
+        cell.font = f_total
+        cell.fill = total_fill
+        cell.border = b_total
+        cell.alignment = Alignment(horizontal="right" if cc in (5, 6, 7, 10, 11) else "center", vertical="center")
+
+    _write_excel_sign_block(ws_cost, c2_tot + 2, proj, (("A", "C"), ("D", "G"), ("H", "K")), font_name=FONT_NAME)
+
+    cost_widths = {1: 10, 2: 14, 3: 15, 4: 14, 5: 15, 6: 15, 7: 14, 8: 15, 9: 18, 10: 18, 11: 18}
+    for c_idx, w in cost_widths.items():
+        ws_cost.column_dimensions[get_column_letter(c_idx)].width = w
+    ws_cost.page_setup.orientation = ws_cost.ORIENTATION_LANDSCAPE
+    ws_cost.page_setup.paperSize = ws_cost.PAPERSIZE_A4
+    ws_cost.sheet_properties.pageSetUpPr.fitToPage = True
+    ws_cost.page_setup.fitToWidth = 1
+    ws_cost.page_setup.fitToHeight = 0
+
     wb.save(out_xlsx_path)
-    log_fn(f"HOÀN TẤT! Đã xuất file: {out_xlsx_path}")
+    log_fn(f"HOÀN TẤT! Đã xuất file Excel 5 Sheet: {out_xlsx_path}")
 
 
-def export_rebar_workbook(dxf_path: str, out_xlsx_path: str, stock_mm: int = 11700, reuse_min_mm: int = 1000, link_mode: str = "link_all", separate_coil: bool = True, coil_waste_pct: float = 1.5, splice_mode: str = "lap_40d", log_fn=print):
+def export_rebar_workbook(dxf_path: str, out_xlsx_path: str, stock_mm: int = 11700, reuse_min_mm: int = 1000, link_mode: str = "link_all", separate_coil: bool = True, coil_waste_pct: float = 1.5, splice_mode: str = "lap_40d", warehouse_remnants=None, cost_cfg: dict = None, log_fn=print):
     if str(dxf_path).lower().endswith(".dwg"):
         dxf_path = convert_dwg_to_dxf(dxf_path, log_fn=log_fn)
     log_fn(f"Đang đọc bản vẽ DXF: {os.path.basename(dxf_path)} ...")
@@ -4221,6 +4884,8 @@ def export_rebar_workbook(dxf_path: str, out_xlsx_path: str, stock_mm: int = 117
         separate_coil=separate_coil,
         coil_waste_pct=coil_waste_pct,
         splice_mode=splice_mode,
+        warehouse_remnants=warehouse_remnants,
+        cost_cfg=cost_cfg,
         log_fn=log_fn,
     )
 
@@ -4228,7 +4893,7 @@ def export_rebar_workbook(dxf_path: str, out_xlsx_path: str, stock_mm: int = 117
 # 5. GIAO DIỆN DESKTOP TKINTER (CHỌN FILE DXF -> XUẤT EXCEL 1 CLICK)
 # ==============================================================================
 
-def export_multiple_dxf_workbook(dxf_paths, out_xlsx_path: str, stock_mm: int = 11700, reuse_min_mm: int = 1000, link_mode: str = "link_all", separate_coil: bool = True, coil_waste_pct: float = 1.5, splice_mode: str = "lap_40d", log_fn=print):
+def export_multiple_dxf_workbook(dxf_paths, out_xlsx_path: str, stock_mm: int = 11700, reuse_min_mm: int = 1000, link_mode: str = "link_all", separate_coil: bool = True, coil_waste_pct: float = 1.5, splice_mode: str = "lap_40d", warehouse_remnants=None, cost_cfg: dict = None, log_fn=print):
     if len(dxf_paths) == 1:
         return export_rebar_workbook(
             dxf_paths[0],
@@ -4239,6 +4904,8 @@ def export_multiple_dxf_workbook(dxf_paths, out_xlsx_path: str, stock_mm: int = 
             separate_coil=separate_coil,
             coil_waste_pct=coil_waste_pct,
             splice_mode=splice_mode,
+            warehouse_remnants=warehouse_remnants,
+            cost_cfg=cost_cfg,
             log_fn=log_fn,
         )
 
@@ -4256,7 +4923,7 @@ def export_multiple_dxf_workbook(dxf_paths, out_xlsx_path: str, stock_mm: int = 
     if not all_components:
         raise ValueError("Không tìm thấy dữ liệu cốt thép hợp lệ trong các file DXF đã chọn.")
 
-    log_fn(f"Đã gộp {len(all_components)} cấu kiện từ {len(dxf_paths)} file bản vẽ. Đang xuất Excel 4 sheet...")
+    log_fn(f"Đã gộp {len(all_components)} cấu kiện từ {len(dxf_paths)} file bản vẽ. Đang xuất Excel 5 sheet...")
     return export_components_to_workbook(
         all_components,
         source_label=f"Tong_Hop_{len(dxf_paths)}_File_CAD.dxf",
@@ -4266,6 +4933,8 @@ def export_multiple_dxf_workbook(dxf_paths, out_xlsx_path: str, stock_mm: int = 
         separate_coil=separate_coil,
         coil_waste_pct=coil_waste_pct,
         splice_mode=splice_mode,
+        warehouse_remnants=warehouse_remnants,
+        cost_cfg=cost_cfg,
         log_fn=log_fn,
     )
 
@@ -4851,6 +5520,8 @@ class ShortcutsDialog(QDialog):
             ("Ctrl + Shift + N", "Đổi tên Cấu kiện đang chọn"),
             ("Ctrl + Shift + Q", "Đổi SL Cấu kiện đang chọn"),
             ("F3  hoặc  Ctrl + M", "Zoom thẳng AutoCAD Live tới tọa độ (X, Y)"),
+            ("Ctrl + Shift + K", "Mở Kho phôi dư luân chuyển giữa các đợt"),
+            ("Ctrl + Shift + P", "Mở cài đặt Đơn giá thép & Thể tích bê tông (kg/m³)"),
             ("F9", "Chạy AI Online soát lỗi bảng"),
             ("Ctrl + U", "Kiểm tra & tự động cập nhật bản mới từ GitHub"),
             ("F1", "Mở bảng hướng dẫn phím tắt này"),
@@ -5498,6 +6169,345 @@ class RevCompareDialog(QDialog):
             QMessageBox.information(self, "Hoàn tất", f"Đã xuất báo cáo so sánh Rev:\n{out_p}")
 
 
+class WarehouseDialog(QDialog):
+    """Hộp thoại quản lý Kho Phôi Dư luân chuyển giữa các đợt đổ bê tông."""
+    def __init__(self, parent_app):
+        super().__init__(parent_app)
+        self.papp = parent_app
+        self.setWindowTitle("📦 Kho Phôi Dư Luân Chuyển Giữa Các Đợt")
+        self.resize(800, 500)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 12, 16, 12)
+        lay.setSpacing(8)
+
+        info = QLabel(
+            "Các đoạn thép dư từ đợt trước được lưu tại đây (kho_phoi_du.json). "
+            "Khi xuất Excel đợt mới, App sẽ ưu tiên cắt từ kho này trước khi mua thêm cây 11,7m mới."
+        )
+        info.setWordWrap(True)
+        info.setStyleSheet("color: #334155; font-size: 12px;")
+        lay.addWidget(info)
+
+        self.lbl_sum = QLabel()
+        self.lbl_sum.setStyleSheet("font-weight: 700; color: #1B365D; background: #EFF6FF; padding: 6px 10px; border-radius: 6px;")
+        lay.addWidget(self.lbl_sum)
+
+        self.tbl = QTableWidget(0, 6)
+        self.tbl.setHorizontalHeaderLabels(["Mã phôi", "Ø (mm)", "Chiều dài (mm)", "Số lượng", "Trọng lượng (kg)", "Nguồn gốc / Ghi chú"])
+        self.tbl.horizontalHeader().setSectionResizeMode(5, QHeaderView.Stretch)
+        for ci, wpx in [(0, 115), (1, 70), (2, 110), (3, 80), (4, 115)]:
+            self.tbl.setColumnWidth(ci, wpx)
+        self.tbl.verticalHeader().setDefaultSectionSize(26)
+        self.tbl.itemChanged.connect(self._on_item_changed)
+        lay.addWidget(self.tbl, 1)
+
+        act = QHBoxLayout()
+        b_add = QPushButton("➕ Thêm phôi"); b_add.setObjectName("ExcelBtn"); b_add.clicked.connect(self._add_row)
+        b_del = QPushButton("🗑 Xóa dòng"); b_del.setObjectName("DangerBtn"); b_del.clicked.connect(self._del_rows)
+        b_imp = QPushButton("📥 Nạp phôi dư từ đợt vừa xuất"); b_imp.setObjectName("TealBtn"); b_imp.clicked.connect(self._load_from_last_export)
+        b_clr = QPushButton("✖ Xóa sạch kho"); b_clr.setObjectName("DarkDangerBtn"); b_clr.clicked.connect(self._clear_all)
+        act.addWidget(b_add); act.addWidget(b_del); act.addWidget(b_imp); act.addWidget(b_clr); act.addStretch()
+        lay.addLayout(act)
+
+        bot = QHBoxLayout()
+        bot.addStretch()
+        b_save = QPushButton("💾 Lưu Kho phôi dư"); b_save.setObjectName("BlueBtn"); b_save.clicked.connect(self._on_save)
+        b_close = QPushButton("Đóng"); b_close.clicked.connect(self.reject)
+        bot.addWidget(b_save); bot.addWidget(b_close)
+        lay.addLayout(bot)
+
+        self._populate(load_warehouse_remnants())
+
+    def _populate(self, items: list):
+        self.tbl.blockSignals(True)
+        self.tbl.setRowCount(0)
+        for it in items or []:
+            self._append_item_row(
+                it.get("code", ""), int(it.get("dia", 16) or 16),
+                int(it.get("len_mm", 0) or 0), int(it.get("qty", 1) or 1), it.get("source", "")
+            )
+        self.tbl.blockSignals(False)
+        self._recalc_all()
+
+    def _append_item_row(self, code: str, dia: int, len_mm: int, qty: int, source: str):
+        r = self.tbl.rowCount()
+        self.tbl.insertRow(r)
+        self.tbl.setItem(r, 0, QTableWidgetItem(str(code)))
+        self.tbl.setItem(r, 1, QTableWidgetItem(str(dia)))
+        self.tbl.setItem(r, 2, QTableWidgetItem(str(len_mm)))
+        self.tbl.setItem(r, 3, QTableWidgetItem(str(qty)))
+        kg_it = QTableWidgetItem("0.00")
+        kg_it.setFlags(kg_it.flags() & ~Qt.ItemIsEditable)
+        kg_it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.tbl.setItem(r, 4, kg_it)
+        self.tbl.setItem(r, 5, QTableWidgetItem(str(source)))
+
+    def _add_row(self):
+        self.tbl.blockSignals(True)
+        idx_n = self.tbl.rowCount() + 1
+        self._append_item_row(f"PD-TAY-{idx_n:02d}", 16, 3000, 5, "Nhập tay")
+        self.tbl.blockSignals(False)
+        self._recalc_all()
+
+    def _del_rows(self):
+        rows = sorted({idx.row() for idx in self.tbl.selectedIndexes()}, reverse=True)
+        if not rows:
+            return
+        self.tbl.blockSignals(True)
+        for r in rows:
+            self.tbl.removeRow(r)
+        self.tbl.blockSignals(False)
+        self._recalc_all()
+
+    def _clear_all(self):
+        if self.tbl.rowCount() == 0:
+            return
+        if QMessageBox.question(self, "Xóa sạch kho", "Xóa toàn bộ phôi dư đang hiển thị trong bảng?") == QMessageBox.Yes:
+            self.tbl.setRowCount(0)
+            self._recalc_all()
+
+    def _collect_rows(self):
+        items = []
+        for r in range(self.tbl.rowCount()):
+            try:
+                code = (self.tbl.item(r, 0).text() if self.tbl.item(r, 0) else "").strip() or f"PD-{r+1:02d}"
+                dia = int((self.tbl.item(r, 1).text() if self.tbl.item(r, 1) else "0").replace("Ø", "").strip() or 0)
+                l_mm = int((self.tbl.item(r, 2).text() if self.tbl.item(r, 2) else "0").replace(",", "").strip() or 0)
+                qty = int((self.tbl.item(r, 3).text() if self.tbl.item(r, 3) else "0").replace(",", "").strip() or 0)
+                src = (self.tbl.item(r, 5).text() if self.tbl.item(r, 5) else "").strip()
+                if dia > 0 and l_mm > 0 and qty > 0:
+                    items.append({"code": code, "dia": dia, "len_mm": l_mm, "qty": qty, "source": src})
+            except Exception:
+                continue
+        return items
+
+    def _load_from_last_export(self):
+        snap = LAST_EXPORT_WAREHOUSE_SNAPSHOT
+        new_rems = snap.get("new_remnants") or []
+        used_rems = snap.get("used") or []
+        if not new_rems and not used_rems:
+            QMessageBox.information(self, "Chưa có dữ liệu xuất gần nhất", "Hãy bấm 'XUẤT EXCEL' trước để sinh danh sách phôi dư từ đợt cắt.")
+            return
+        if snap.get("used_existing_warehouse"):
+            nxt = list(snap.get("merged_next") or [])
+        else:
+            nxt = _merge_warehouse_items(self._collect_rows() + new_rems)
+        self._populate(nxt)
+        QMessageBox.information(
+            self, "Đã nạp phôi dư",
+            f"Đã cập nhật bảng kho theo đợt xuất gần nhất:\n"
+            f"• Đã trừ {sum(x['qty'] for x in used_rems):,} đoạn cũ\n"
+            f"• Thêm {sum(x['qty'] for x in new_rems):,} đoạn dư mới\n"
+            f"Bấm '💾 Lưu Kho phôi dư' để chốt lưu."
+        )
+
+    def _on_item_changed(self, _item):
+        self._recalc_all()
+
+    def _recalc_all(self):
+        self.tbl.blockSignals(True)
+        tot_bars = 0
+        tot_m = 0.0
+        tot_kg = 0.0
+        valid_codes = 0
+        for r in range(self.tbl.rowCount()):
+            try:
+                dia = int((self.tbl.item(r, 1).text() if self.tbl.item(r, 1) else "0").replace("Ø", "").strip() or 0)
+                l_mm = int((self.tbl.item(r, 2).text() if self.tbl.item(r, 2) else "0").replace(",", "").strip() or 0)
+                qty = int((self.tbl.item(r, 3).text() if self.tbl.item(r, 3) else "0").replace(",", "").strip() or 0)
+            except Exception:
+                dia, l_mm, qty = 0, 0, 0
+            m_v = (l_mm * qty) / 1000.0 if (dia > 0 and l_mm > 0 and qty > 0) else 0.0
+            kg_v = m_v * (math.pi * (dia ** 2) / 4.0 * 0.00785) if dia > 0 else 0.0
+            if self.tbl.item(r, 4) is not None:
+                self.tbl.item(r, 4).setText(f"{kg_v:,.2f}")
+            if m_v > 0:
+                valid_codes += 1
+                tot_bars += qty
+                tot_m += m_v
+                tot_kg += kg_v
+        self.tbl.blockSignals(False)
+        self.lbl_sum.setText(f"Tổng kho hiện có: {valid_codes} mã phôi | {tot_bars:,} đoạn | {tot_m:,.2f} m | {tot_kg:,.2f} kg")
+
+    def _on_save(self):
+        items = _merge_warehouse_items(self._collect_rows())
+        save_warehouse_remnants(items)
+        self.papp._refresh_yard_cost_panel()
+        self.papp.log(f"[Kho Phôi Dư] Đã lưu {len(items)} mã phôi ({sum(x['qty'] for x in items):,} đoạn) vào kho_phoi_du.json.")
+        self.accept()
+
+
+class CostConcreteDialog(QDialog):
+    """Hộp thoại cài đặt Đơn giá thép/nhân công & Thể tích bê tông (m³) để tính hàm lượng kg/m³."""
+    def __init__(self, parent_app):
+        super().__init__(parent_app)
+        self.papp = parent_app
+        self.setWindowTitle("💰 Đơn giá Thép & Thể tích Bê tông — Kiểm soát Hàm lượng (kg/m³)")
+        self.resize(840, 560)
+        cfg = load_cost_concrete_config()
+        self._conc_vols = dict(cfg.get("concrete_vols") or {})
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 12, 16, 12)
+        lay.setSpacing(8)
+
+        g = QGridLayout()
+        g.setSpacing(6)
+        self.e_coil = QLineEdit(str(cfg["coil_price"]))
+        self.e_bar = QLineEdit(str(cfg["bar_price"]))
+        self.e_labor = QLineEdit(str(cfg["labor_price"]))
+        self.e_min_r = QLineEdit(str(cfg["min_ratio"]))
+        self.e_max_r = QLineEdit(str(cfg["max_ratio"]))
+        for ed in (self.e_coil, self.e_bar, self.e_labor, self.e_min_r, self.e_max_r):
+            ed.textChanged.connect(self._recalc)
+
+        g.addWidget(QLabel("Đơn giá thép cuộn ≤Ø8 (VNĐ/kg):"), 0, 0); g.addWidget(self.e_coil, 0, 1)
+        g.addWidget(QLabel("Đơn giá thép cây ≥Ø10 (VNĐ/kg):"), 0, 2); g.addWidget(self.e_bar, 0, 3)
+        g.addWidget(QLabel("Nhân công GC & LĐ (VNĐ/kg):"), 1, 0); g.addWidget(self.e_labor, 1, 1)
+        g.addWidget(QLabel("Ngưỡng hàm lượng (Min - Max kg/m³):"), 1, 2)
+        rng_w = QWidget(); rng_l = QHBoxLayout(rng_w); rng_l.setContentsMargins(0, 0, 0, 0)
+        rng_l.addWidget(self.e_min_r); rng_l.addWidget(QLabel("đến")); rng_l.addWidget(self.e_max_r)
+        g.addWidget(rng_w, 1, 3)
+        lay.addLayout(g)
+
+        tip = QLabel("Nhập Tổng thể tích bê tông (m³) cho từng cấu kiện vào cột nền xanh để tự động kiểm tra hàm lượng (kg/m³) & xuất Sheet 5:")
+        tip.setStyleSheet("color: #334155; font-size: 12px;")
+        lay.addWidget(tip)
+
+        self.tbl = QTableWidget(0, 6)
+        self.tbl.setHorizontalHeaderLabels(["Cấu kiện", "SL CK", "Tổng KL thép (kg)", "Thể tích BT (m³) [Nhập]", "Hàm lượng (kg/m³)", "Đánh giá"])
+        self.tbl.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        for ci, wpx in [(1, 60), (2, 125), (3, 145), (4, 120), (5, 145)]:
+            self.tbl.setColumnWidth(ci, wpx)
+        self.tbl.verticalHeader().setDefaultSectionSize(26)
+        self.tbl.itemChanged.connect(self._recalc)
+        lay.addWidget(self.tbl, 1)
+
+        self.lbl_sum = QLabel()
+        self.lbl_sum.setStyleSheet("font-weight: 700; color: #1B365D; background: #EFF6FF; padding: 7px 10px; border-radius: 6px;")
+        lay.addWidget(self.lbl_sum)
+
+        bot = QHBoxLayout()
+        bot.addStretch()
+        b_save = QPushButton("💾 Lưu cấu hình (áp dụng Sheet 5)"); b_save.setObjectName("ExcelBtn"); b_save.clicked.connect(self._on_save)
+        b_close = QPushButton("Đóng"); b_close.clicked.connect(self.reject)
+        bot.addWidget(b_save); bot.addWidget(b_close)
+        lay.addLayout(bot)
+
+        self._load_components_table()
+
+    def _load_components_table(self):
+        self.tbl.blockSignals(True)
+        comps = list(self.papp._all_cad_components or [])
+        self._comp_meta = []
+        for comp in comps:
+            dn = comp.get("disp_name", "")
+            sl_ck = int(comp.get("sl", 1) or 1)
+            kg_coil = 0.0
+            kg_bar = 0.0
+            for it in comp.get("items", []):
+                dia = int(it.get("dia", 0) or 0)
+                L_v = int(it.get("L", 0) or 0)
+                bars = sl_ck * int(it.get("cnt_per_ck", 1) or 1)
+                kg_v = (L_v * bars / 1000.0) * (math.pi * (dia ** 2) / 4.0 * 0.00785)
+                if dia <= 8:
+                    kg_coil += kg_v
+                else:
+                    kg_bar += kg_v
+            self._comp_meta.append((dn, sl_ck, kg_coil, kg_bar))
+
+        self.tbl.setRowCount(len(self._comp_meta))
+        for r, (dn, sl_ck, kg_c, kg_b) in enumerate(self._comp_meta):
+            tot_kg = kg_c + kg_b
+            i0 = QTableWidgetItem(dn); i0.setFlags(i0.flags() & ~Qt.ItemIsEditable)
+            i1 = QTableWidgetItem(str(sl_ck)); i1.setFlags(i1.flags() & ~Qt.ItemIsEditable); i1.setTextAlignment(Qt.AlignCenter)
+            i2 = QTableWidgetItem(f"{tot_kg:,.2f}"); i2.setFlags(i2.flags() & ~Qt.ItemIsEditable); i2.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            v_init = float(self._conc_vols.get(dn, 0.0) or 0.0)
+            i3 = QTableWidgetItem(f"{v_init:.2f}" if v_init > 0 else "")
+            i3.setBackground(QBrush(QColor("#DBEAFE")))
+            i3.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            i4 = QTableWidgetItem("-"); i4.setFlags(i4.flags() & ~Qt.ItemIsEditable); i4.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            i5 = QTableWidgetItem("Chưa nhập V bê tông"); i5.setFlags(i5.flags() & ~Qt.ItemIsEditable); i5.setTextAlignment(Qt.AlignCenter)
+            for ci, item in enumerate((i0, i1, i2, i3, i4, i5)):
+                self.tbl.setItem(r, ci, item)
+        self.tbl.blockSignals(False)
+        self._recalc()
+
+    def _safe_num(self, s: str, default=0.0):
+        try:
+            return float(str(s or "").replace(",", "").strip())
+        except Exception:
+            return float(default)
+
+    def _recalc(self, *_args):
+        self.tbl.blockSignals(True)
+        p_coil = max(0.0, self._safe_num(self.e_coil.text(), 16500))
+        p_bar = max(0.0, self._safe_num(self.e_bar.text(), 16800))
+        p_lab = max(0.0, self._safe_num(self.e_labor.text(), 4500))
+        min_r = max(0.0, self._safe_num(self.e_min_r.text(), 50))
+        max_r = max(1.0, self._safe_num(self.e_max_r.text(), 220))
+
+        tot_kg = 0.0
+        tot_vol = 0.0
+        tot_cost = 0.0
+        for r, (_dn, _sl, kg_c, kg_b) in enumerate(self._comp_meta):
+            ck_kg = kg_c + kg_b
+            tot_kg += ck_kg
+            tot_cost += kg_c * (p_coil + p_lab) + kg_b * (p_bar + p_lab)
+            v_txt = self.tbl.item(r, 3).text() if self.tbl.item(r, 3) else ""
+            vol = max(0.0, self._safe_num(v_txt, 0.0))
+            tot_vol += vol
+            if vol > 0:
+                ratio = ck_kg / vol
+                self.tbl.item(r, 4).setText(f"{ratio:,.1f}")
+                if ratio > max_r:
+                    st_txt, col = f"⚠ Cao (>{max_r:.0f})", QColor("#DC2626")
+                elif ratio < min_r:
+                    st_txt, col = f"⚠ Thấp (<{min_r:.0f})", QColor("#D97706")
+                else:
+                    st_txt, col = "✓ Hợp lý", QColor("#15803D")
+                self.tbl.item(r, 5).setText(st_txt)
+                self.tbl.item(r, 5).setForeground(QBrush(col))
+            else:
+                self.tbl.item(r, 4).setText("-")
+                self.tbl.item(r, 5).setText("Chưa nhập V bê tông")
+                self.tbl.item(r, 5).setForeground(QBrush(QColor("#64748B")))
+        self.tbl.blockSignals(False)
+
+        avg_r = (tot_kg / tot_vol) if tot_vol > 0 else 0.0
+        r_str = f"{avg_r:,.1f} kg/m³" if tot_vol > 0 else "chưa nhập V bê tông"
+        self.lbl_sum.setText(
+            f"Tổng KL thép: {tot_kg:,.2f} kg | Tổng V bê tông: {tot_vol:,.2f} m³ | "
+            f"Hàm lượng TB: {r_str} | Dự toán sơ bộ: {tot_cost:,.0f} VNĐ"
+        )
+
+    def _on_save(self):
+        vols = dict(self._conc_vols)
+        for r, (dn, _sl, _kc, _kb) in enumerate(self._comp_meta):
+            v_txt = self.tbl.item(r, 3).text() if self.tbl.item(r, 3) else ""
+            vol = max(0.0, self._safe_num(v_txt, 0.0))
+            if vol > 0:
+                vols[dn] = round(vol, 3)
+            elif dn in vols:
+                vols.pop(dn, None)
+        cfg = {
+            "coil_price": max(0, int(round(self._safe_num(self.e_coil.text(), 16500)))),
+            "bar_price": max(0, int(round(self._safe_num(self.e_bar.text(), 16800)))),
+            "labor_price": max(0, int(round(self._safe_num(self.e_labor.text(), 4500)))),
+            "min_ratio": max(0, int(round(self._safe_num(self.e_min_r.text(), 50)))),
+            "max_ratio": max(1, int(round(self._safe_num(self.e_max_r.text(), 220)))),
+            "concrete_vols": vols,
+        }
+        save_cost_concrete_config(cfg)
+        self.papp._refresh_yard_cost_panel()
+        self.papp.log(
+            f"[Dự toán & Hàm lượng] Đã lưu đơn giá (Cuộn {cfg['coil_price']:,} | Cây {cfg['bar_price']:,} | "
+            f"NC {cfg['labor_price']:,} đ/kg) & {len(vols)} cấu kiện có thể tích BT."
+        )
+        self.accept()
+
+
 class RebarApp(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -5563,6 +6573,7 @@ class RebarApp(QMainWindow):
 
         self.setStyleSheet(PYSIDE_QSS)
         self._refresh_ai_status_badge()
+        self._refresh_yard_cost_panel()
         self._bind_shortcuts()
         QTimer.singleShot(150, self._enforce_license_on_startup)
         QTimer.singleShot(2500, self._startup_auto_check_update)
@@ -5867,6 +6878,46 @@ class RebarApp(QMainWindow):
         b_z.setObjectName("AmberBtn")
         b_z.clicked.connect(self.zoom_selected_bar_live)
         r_lay.addWidget(b_z)
+
+        # Thẻ Bãi cắt (Kho phôi dư) & Dự toán / Hàm lượng (Sheet 4 & 5)
+        yard_box = QFrame()
+        yard_box.setStyleSheet("background-color: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 8px;")
+        yl = QVBoxLayout(yard_box)
+        yl.setContentsMargins(10, 8, 10, 8)
+        yl.setSpacing(6)
+
+        y_hdr = QLabel("🏭 Bãi cắt & Dự toán (Sheet 4 & 5)")
+        y_hdr.setStyleSheet("font-size: 12px; font-weight: 700; color: #1B365D; border: none;")
+        yl.addWidget(y_hdr)
+
+        self.use_warehouse_chk = QCheckBox("Tự động trừ Kho phôi dư khi cắt")
+        self.use_warehouse_chk.setChecked(True)
+        self.use_warehouse_chk.setStyleSheet("font-weight: 600; color: #0F172A; border: none;")
+        yl.addWidget(self.use_warehouse_chk)
+
+        self.wh_status_lbl = QLabel("Kho phôi dư: 0 mã (trống)")
+        self.wh_status_lbl.setWordWrap(True)
+        self.wh_status_lbl.setStyleSheet("font-size: 11px; color: #334155; border: none;")
+        yl.addWidget(self.wh_status_lbl)
+
+        b_wh = QPushButton("📦 Quản lý Kho phôi dư")
+        b_wh.setObjectName("TealBtn")
+        b_wh.setToolTip("Xem, thêm hoặc nạp phôi dư luân chuyển giữa các đợt (Ctrl+Shift+K)")
+        b_wh.clicked.connect(self._open_warehouse_dialog)
+        yl.addWidget(b_wh)
+
+        self.cost_status_lbl = QLabel("Đơn giá: Cuộn 16,500 | Cây 16,800 | NC 4,500 đ/kg")
+        self.cost_status_lbl.setWordWrap(True)
+        self.cost_status_lbl.setStyleSheet("font-size: 11px; color: #334155; border: none; padding-top: 4px;")
+        yl.addWidget(self.cost_status_lbl)
+
+        b_cost = QPushButton("💰 Đơn giá & Bê tông (kg/m³)")
+        b_cost.setObjectName("PrimaryBtn")
+        b_cost.setToolTip("Nhập đơn giá thép, nhân công & thể tích bê tông cho Sheet 5 (Ctrl+Shift+P)")
+        b_cost.clicked.connect(self._open_cost_concrete_dialog)
+        yl.addWidget(b_cost)
+
+        r_lay.addWidget(yard_box)
         r_lay.addStretch()
 
         splitter.addWidget(self.check_nb)
@@ -5975,6 +7026,8 @@ class RebarApp(QMainWindow):
             ("Ctrl+D", self.duplicate_selected_row),
             ("Ctrl+G", self.merge_duplicate_rows),
             ("Ctrl+Shift+G", self.group_components_dialog),
+            ("Ctrl+Shift+K", self._open_warehouse_dialog),
+            ("Ctrl+Shift+P", self._open_cost_concrete_dialog),
             ("Ctrl+M", self.zoom_selected_bar_live),
             ("Ctrl+W", lambda: self.only_warn_chk.setChecked(not self.only_warn_chk.isChecked())),
             ("Ctrl+1", lambda: self.check_nb.setCurrentIndex(0)),
@@ -6315,6 +7368,50 @@ class RebarApp(QMainWindow):
         )
         self._update_header_arrows(self.preview_tree, self.det_cols, self._det_sort_state)
         self._update_header_arrows(self.sum_table, self.sum_cols, self._sum_sort_state)
+        self._refresh_yard_cost_panel()
+
+    def _refresh_yard_cost_panel(self):
+        if not hasattr(self, "wh_status_lbl"):
+            return
+        wh_items = load_warehouse_remnants()
+        n_bars = sum(int(x.get("qty", 0) or 0) for x in wh_items)
+        wh_kg = sum((int(x.get("len_mm", 0) or 0) * int(x.get("qty", 0) or 0) / 1000.0) * (math.pi * (int(x.get("dia", 0) or 0) ** 2) / 4.0 * 0.00785) for x in wh_items)
+        if n_bars > 0:
+            self.wh_status_lbl.setText(f"Kho hiện có: {len(wh_items)} mã · {n_bars:,} đoạn ({wh_kg:,.1f} kg)")
+        else:
+            self.wh_status_lbl.setText("Kho hiện có: 0 mã (chưa lưu phôi dư)")
+
+        ccfg = load_cost_concrete_config()
+        p_c, p_b, p_l = ccfg["coil_price"], ccfg["bar_price"], ccfg["labor_price"]
+        est_vnd = 0.0
+        for comp in self._all_cad_components or []:
+            sl_ck = int(comp.get("sl", 1) or 1)
+            for it in comp.get("items", []):
+                dia = int(it.get("dia", 0) or 0)
+                L_v = int(it.get("L", 0) or 0)
+                bars = sl_ck * int(it.get("cnt_per_ck", 1) or 1)
+                kg_v = (L_v * bars / 1000.0) * (math.pi * (dia ** 2) / 4.0 * 0.00785)
+                est_vnd += kg_v * ((p_c if dia <= 8 else p_b) + p_l)
+        est_str = f"\nDự toán sơ bộ: ~{est_vnd/1e6:,.2f} triệu VNĐ" if est_vnd > 0 else ""
+        self.cost_status_lbl.setText(f"Cuộn {p_c:,} | Cây {p_b:,} | NC {p_l:,} đ/kg{est_str}")
+
+    def _open_warehouse_dialog(self):
+        WarehouseDialog(self).exec()
+        self._refresh_yard_cost_panel()
+
+    def _open_cost_concrete_dialog(self):
+        CostConcreteDialog(self).exec()
+        self._refresh_yard_cost_panel()
+
+    def _apply_last_export_warehouse(self):
+        snap = LAST_EXPORT_WAREHOUSE_SNAPSHOT
+        if snap.get("used_existing_warehouse"):
+            nxt = list(snap.get("merged_next") or [])
+        else:
+            nxt = _merge_warehouse_items(load_warehouse_remnants() + list(snap.get("new_remnants") or []))
+        save_warehouse_remnants(nxt)
+        self._refresh_yard_cost_panel()
+        self.log(f"[Kho Phôi Dư] Đã chốt cập nhật Kho phôi dư: hiện còn {len(nxt)} mã ({sum(x['qty'] for x in nxt):,} đoạn).")
 
     def _cell_val_for_sort(self, comp, sl_ck, it, ref_key, cid):
         dia = int(it.get("dia", 0) or 0)
@@ -6969,6 +8066,8 @@ class RebarApp(QMainWindow):
         sep_coil = self.separate_coil_chk.isChecked()
         sp_mode = self._get_splice_mode_code()
         link_sh = self.link_sh_chk.isChecked()
+        wh_items = load_warehouse_remnants() if self.use_warehouse_chk.isChecked() else None
+        cost_cfg_now = load_cost_concrete_config()
         self.run_btn.setEnabled(False)
         self.export_filtered_btn.setEnabled(False)
 
@@ -6978,13 +8077,15 @@ class RebarApp(QMainWindow):
                     export_components_to_workbook(
                         components=None, source_label=src_lbl, out_xlsx_path=out_p, stock_mm=stock_mm,
                         reuse_min_mm=reuse_mm, separate_coil=sep_coil, coil_waste_pct=coil_waste,
-                        splice_mode=sp_mode, ordered_rows=ordered_rows_exp, log_fn=self.log
+                        splice_mode=sp_mode, ordered_rows=ordered_rows_exp,
+                        warehouse_remnants=wh_items, cost_cfg=cost_cfg_now, log_fn=self.log
                     )
                 else:
                     export_multiple_dxf_workbook(
                         dxf_list, out_p, stock_mm=stock_mm, reuse_min_mm=reuse_mm,
                         link_mode=("link_all" if link_sh else "none"), separate_coil=sep_coil,
-                        coil_waste_pct=coil_waste, splice_mode=sp_mode, log_fn=self.log
+                        coil_waste_pct=coil_waste, splice_mode=sp_mode,
+                        warehouse_remnants=wh_items, cost_cfg=cost_cfg_now, log_fn=self.log
                     )
                 self.signals.export_done.emit(out_p)
             except Exception as exc:
@@ -6995,11 +8096,43 @@ class RebarApp(QMainWindow):
     def _on_export_done(self, out_p):
         self.run_btn.setEnabled(True)
         self.export_filtered_btn.setEnabled(True)
-        if QMessageBox.question(
-            self, "Hoàn tất",
-            f"Đã xuất file Excel thành công:\n{out_p}\n\nBạn có muốn mở file Excel vừa xuất ngay bây giờ không?",
-        ) == QMessageBox.Yes:
-            self.open_output_file()
+        self._refresh_yard_cost_panel()
+
+        snap = LAST_EXPORT_WAREHOUSE_SNAPSHOT
+        n_used = sum(int(x.get("qty", 0) or 0) for x in snap.get("used", []))
+        n_new = sum(int(x.get("qty", 0) or 0) for x in snap.get("new_remnants", []))
+        kg_new = sum((x["len_mm"] * x["qty"] / 1000.0) * math.pi * (x["dia"] ** 2) / 4.0 * 0.00785 for x in snap.get("new_remnants", []))
+
+        if n_used > 0 or n_new > 0:
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Information)
+            box.setWindowTitle("Hoàn tất xuất Excel 5 Sheet")
+            wh_lines = []
+            if n_used > 0:
+                wh_lines.append(f"• Đã lấy từ Kho phôi cũ: {n_used:,} đoạn")
+            if n_new > 0:
+                wh_lines.append(f"• Phát sinh phôi dư mới lưu kho: {n_new:,} đoạn ({kg_new:,.1f} kg)")
+            box.setText(
+                f"Đã xuất file Excel 5 Sheet thành công:\n{out_p}\n\n"
+                + "\n".join(wh_lines)
+                + "\n\nBạn có muốn cập nhật Kho phôi dư cho đợt tiếp theo và mở file Excel ngay không?"
+            )
+            btn_both = box.addButton("📂 Mở Excel + Cập nhật Kho phôi", QMessageBox.AcceptRole)
+            btn_open = box.addButton("📂 Chỉ mở Excel", QMessageBox.ActionRole)
+            box.addButton("Đóng", QMessageBox.RejectRole)
+            box.exec()
+            clicked = box.clickedButton()
+            if clicked == btn_both:
+                self._apply_last_export_warehouse()
+                self.open_output_file()
+            elif clicked == btn_open:
+                self.open_output_file()
+        else:
+            if QMessageBox.question(
+                self, "Hoàn tất",
+                f"Đã xuất file Excel 5 Sheet thành công:\n{out_p}\n\nBạn có muốn mở file Excel vừa xuất ngay bây giờ không?",
+            ) == QMessageBox.Yes:
+                self.open_output_file()
 
     def _on_export_error(self, err):
         self.run_btn.setEnabled(True)
