@@ -37,7 +37,7 @@ from openpyxl.drawing.xdr import XDRPositiveSize2D
 from openpyxl.chart import BarChart, Reference
 
 
-APP_VERSION = "5.47"
+APP_VERSION = "5.48"
 IS_FROZEN = bool(getattr(sys, "frozen", False))
 TRIAL_DAYS = 1
 AUTHOR_INFO = {
@@ -3392,7 +3392,99 @@ def find_rebar_by_sh_and_component(components, sh_query: str, comp_query: str = 
     return matches
 
 
-def export_components_to_workbook(components, source_label: str, out_xlsx_path: str, stock_mm: int = 11700, reuse_min_mm: int = 1000, separate_coil: bool = True, coil_waste_pct: float = 1.5, splice_mode: str = 'lap_40d', ordered_rows=None, log_fn=print):
+def _get_project_info_path() -> str:
+    return os.path.join(_get_app_base_dir(), "project_info.json")
+
+
+def load_project_info() -> dict:
+    import json
+    cfg = {
+        "company": "",
+        "project": "",
+        "item": "",
+        "prepared_by": "",
+        "checked_by": "",
+        "approved_by": "",
+        "logo_path": "",
+    }
+    p = _get_project_info_path()
+    if os.path.exists(p):
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                saved = json.load(f)
+            if isinstance(saved, dict):
+                for k in cfg:
+                    if k in saved and saved[k] is not None:
+                        cfg[k] = str(saved[k]).strip()
+        except Exception:
+            pass
+    return cfg
+
+
+def save_project_info(cfg: dict):
+    import json
+    p = _get_project_info_path()
+    try:
+        clean = {k: str(cfg.get(k, "") or "").strip() for k in ("company", "project", "item", "prepared_by", "checked_by", "approved_by", "logo_path")}
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(clean, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+
+def _make_excel_logo_bytes(logo_path: str, max_h_px: int = 44):
+    if not logo_path or not os.path.exists(logo_path):
+        return None
+    try:
+        from PIL import Image as PILImage
+        im = PILImage.open(logo_path).convert("RGBA")
+        w, h = im.size
+        if h <= 0 or w <= 0:
+            return None
+        scale = max_h_px / float(h)
+        nw = max(16, min(180, int(round(w * scale))))
+        nh = max(16, int(round(h * scale)))
+        im = im.resize((nw, nh), PILImage.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        im.save(buf, format="PNG")
+        buf.seek(0)
+        return buf.getvalue(), nw, nh
+    except Exception:
+        return None
+
+
+def _write_excel_sign_block(ws, start_row: int, proj: dict, cols_tuple, font_name: str = "Times New Roman"):
+    prep = (proj.get("prepared_by") or "").strip()
+    chk = (proj.get("checked_by") or "").strip()
+    appv = (proj.get("approved_by") or "").strip()
+    if not (prep or chk or appv):
+        return
+    c1, c2, c3 = cols_tuple
+    f_lbl = Font(name=font_name, size=10, bold=True, color="1B365D")
+    f_sub = Font(name=font_name, size=9, italic=True, color="64748B")
+    f_nam = Font(name=font_name, size=10, bold=True, color="0F172A")
+    for col_rng, role_txt, name_txt in [
+        (c1, "NGƯỜI LẬP BẢNG", prep),
+        (c2, "KIỂM TRA / CHỦ TRÌ", chk),
+        (c3, "PHÊ DUYỆT", appv),
+    ]:
+        c_start, c_end = col_rng
+        ws.merge_cells(f"{c_start}{start_row}:{c_end}{start_row}")
+        ws.merge_cells(f"{c_start}{start_row+1}:{c_end}{start_row+1}")
+        ws.merge_cells(f"{c_start}{start_row+5}:{c_end}{start_row+5}")
+        ws[f"{c_start}{start_row}"] = role_txt
+        ws[f"{c_start}{start_row}"].font = f_lbl
+        ws[f"{c_start}{start_row}"].alignment = Alignment(horizontal="center", vertical="center")
+        ws[f"{c_start}{start_row+1}"] = "(Ký, ghi rõ họ tên)"
+        ws[f"{c_start}{start_row+1}"].font = f_sub
+        ws[f"{c_start}{start_row+1}"].alignment = Alignment(horizontal="center", vertical="center")
+        if name_txt:
+            ws[f"{c_start}{start_row+5}"] = name_txt
+            ws[f"{c_start}{start_row+5}"].font = f_nam
+            ws[f"{c_start}{start_row+5}"].alignment = Alignment(horizontal="center", vertical="center")
+
+
+def export_components_to_workbook(components, source_label: str, out_xlsx_path: str, stock_mm: int = 11700, reuse_min_mm: int = 1000, separate_coil: bool = True, coil_waste_pct: float = 1.5, splice_mode: str = 'lap_40d', ordered_rows=None, project_info: dict = None, log_fn=print):
     if ordered_rows is not None:
         flat_rows = list(ordered_rows)
         if not flat_rows:
@@ -3461,18 +3553,32 @@ def export_components_to_workbook(components, source_label: str, out_xlsx_path: 
     b_hdr = Border(left=thin_grey, right=thin_grey, top=med_navy, bottom=med_navy)
     b_total = Border(left=thin_grey, right=thin_grey, top=med_navy, bottom=double_bot)
 
+    proj = project_info if isinstance(project_info, dict) else load_project_info()
+    p_comp = (proj.get("company") or "").strip()
+    p_proj = (proj.get("project") or "").strip()
+    p_item = (proj.get("item") or "").strip()
+    logo_pack = _make_excel_logo_bytes(proj.get("logo_path", ""))
+
     base_name = os.path.splitext(os.path.basename(source_label))[0]
+    title_suffix = " — ".join(x for x in (p_proj, p_item) if x) or base_name
+    meta_prefix = (f"Đơn vị: {p_comp} | " if p_comp else "") + (f"Dự án: {p_proj} | " if p_proj else "") + (f"Hạng mục: {p_item} | " if p_item else "")
+
     ws1.merge_cells("A1:R1")
-    ws1["A1"] = f"BẢNG THỐNG KÊ CỐT THÉP — {base_name}"
+    ws1["A1"] = f"BẢNG THỐNG KÊ CỐT THÉP — {title_suffix}"
     ws1["A1"].font = f_title
     ws1["A1"].alignment = Alignment(horizontal="left", vertical="center")
     ws1.row_dimensions[1].height = 24
 
     ws1.merge_cells("A2:R2")
-    ws1["A2"] = f"Nguồn: {os.path.basename(source_label)} | {len(components)} cấu kiện ({total_items_cnt} đầu mục) | Cột A không gộp ô (hỗ trợ SUMIF) + Cột B Tên dầm | 1 hàng / 1 ký hiệu (30 pt)"
+    ws1["A2"] = f"{meta_prefix}Nguồn: {os.path.basename(source_label)} | {len(components)} cấu kiện ({total_items_cnt} đầu mục) | Cột A không gộp ô (SUMIF)"
     ws1["A2"].font = f_subtitle
     ws1["A2"].alignment = Alignment(horizontal="left", vertical="center")
     ws1.row_dimensions[2].height = 18
+    if logo_pack:
+        l_bytes, lw, lh = logo_pack
+        l_img = OpenpyxlImage(io.BytesIO(l_bytes))
+        l_img.anchor = OneCellAnchor(_from=AnchorMarker(col=16, colOff=0, row=0, rowOff=12700), ext=XDRPositiveSize2D(cx=lw * 9525, cy=lh * 9525))
+        ws1.add_image(l_img)
     ws1.row_dimensions[3].height = 8
 
     ws1.row_dimensions[4].height = 18
@@ -3633,6 +3739,8 @@ def export_components_to_workbook(components, source_label: str, out_xlsx_path: 
         cell.border = b_total
         cell.alignment = Alignment(horizontal="right" if cc in (14, 15) else ("left" if cc == 16 else "center"), vertical="center")
 
+    _write_excel_sign_block(ws1, tot_row + 2, proj, (("A", "D"), ("H", "L"), ("N", "P")), font_name=FONT_NAME)
+
     dias_used = sorted(items_by_dia.keys())
     ws1.freeze_panes = "A6"
     ws1.print_title_rows = "4:5"
@@ -3644,15 +3752,20 @@ def export_components_to_workbook(components, source_label: str, out_xlsx_path: 
 
     tcvn_unit = {6: 0.222, 8: 0.395, 10: 0.617, 12: 0.888, 14: 1.208, 16: 1.578, 18: 1.998, 20: 2.466, 22: 2.984, 25: 3.853, 28: 4.834, 32: 6.313, 36: 7.990, 40: 9.865}
     ws2.merge_cells("A1:I1")
-    ws2["A1"] = f"BẢNG TỔNG HỢP KHỐI LƯỢNG CỐT THÉP & BIỂU ĐỒ PHÂN BỔ — {base_name}"
+    ws2["A1"] = f"BẢNG TỔNG HỢP KHỐI LƯỢNG CỐT THÉP & BIỂU ĐỒ PHÂN BỔ — {title_suffix}"
     ws2["A1"].font = f_title
     ws2["A1"].alignment = Alignment(horizontal="left", vertical="center")
     ws2.row_dimensions[1].height = 24
 
     ws2.merge_cells("A2:I2")
-    ws2["A2"] = f"Nguồn: {os.path.basename(source_label)} | Dùng SUMIF chuẩn trên cột Cấu kiện (A) và cột Đường kính (I) không gộp ô"
+    ws2["A2"] = f"{meta_prefix}Nguồn: {os.path.basename(source_label)} | Dùng SUMIF chuẩn trên cột Cấu kiện (A) và cột Đường kính (I)"
     ws2["A2"].font = f_subtitle
     ws2["A2"].alignment = Alignment(horizontal="left", vertical="center")
+    if logo_pack:
+        l_bytes, lw, lh = logo_pack
+        l_img2 = OpenpyxlImage(io.BytesIO(l_bytes))
+        l_img2.anchor = OneCellAnchor(_from=AnchorMarker(col=8, colOff=0, row=0, rowOff=12700), ext=XDRPositiveSize2D(cx=lw * 9525, cy=lh * 9525))
+        ws2.add_image(l_img2)
     ws2.row_dimensions[2].height = 18
 
     ws2["A4"] = "1. TỔNG HỢP THEO ĐƯỜNG KÍNH CỐT THÉP (SUMIF)"
@@ -3778,6 +3891,8 @@ def export_components_to_workbook(components, source_label: str, out_xlsx_path: 
         cell.fill = total_fill
         cell.border = b_total
         cell.alignment = Alignment(horizontal="right" if cc in (6, 7) else "center", vertical="center")
+
+    _write_excel_sign_block(ws2, t2_tot + 2, proj, (("A", "C"), ("D", "F"), ("G", "I")), font_name=FONT_NAME)
 
     ws2_widths = {1: 12, 2: 32, 3: 12, 4: 13, 5: 13, 6: 15, 7: 15, 8: 15, 9: 11}
     for c_idx, w in ws2_widths.items():
@@ -4536,6 +4651,87 @@ class LicenseDialog(QDialog):
         save_license_key(k_val)
         self.activated_ok = True
         QMessageBox.information(self, "Kích hoạt thành công!", f"{msg}\nCảm ơn bạn đã sử dụng phần mềm!")
+        self.accept()
+
+
+class ProjectInfoDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Thông tin Công ty / Dự án & Logo hồ sơ Excel")
+        self.setFixedSize(560, 410)
+        cfg = load_project_info()
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 14, 18, 14)
+        lay.setSpacing(8)
+        lay.addWidget(QLabel("Thông tin này sẽ tự động hiển thị trên tiêu đề, khung ký tên và chèn Logo góc phải khi xuất Excel:"))
+
+        g = QGridLayout()
+        self.e_comp = QLineEdit(cfg.get("company", "")); self.e_comp.setPlaceholderText("VD: Công ty TNHH Xây dựng ABC")
+        self.e_proj = QLineEdit(cfg.get("project", "")); self.e_proj.setPlaceholderText("VD: Chung cư Sunrise Tower")
+        self.e_item = QLineEdit(cfg.get("item", "")); self.e_item.setPlaceholderText("VD: Kết cấu Dầm - Sàn tầng 3")
+        self.e_prep = QLineEdit(cfg.get("prepared_by", "")); self.e_prep.setPlaceholderText("VD: KS. Nguyễn Văn A")
+        self.e_chk = QLineEdit(cfg.get("checked_by", "")); self.e_chk.setPlaceholderText("VD: KS. Trần Văn B")
+        self.e_appv = QLineEdit(cfg.get("approved_by", "")); self.e_appv.setPlaceholderText("VD: Giám đốc / CHT")
+        self.e_logo = QLineEdit(cfg.get("logo_path", "")); self.e_logo.setPlaceholderText("Chọn file ảnh Logo (.png / .jpg) — để trống nếu không chèn")
+
+        g.addWidget(QLabel("Tên Công ty / Đơn vị:"), 0, 0); g.addWidget(self.e_comp, 0, 1, 1, 2)
+        g.addWidget(QLabel("Tên Dự án / Công trình:"), 1, 0); g.addWidget(self.e_proj, 1, 1, 1, 2)
+        g.addWidget(QLabel("Hạng mục:"), 2, 0); g.addWidget(self.e_item, 2, 1, 1, 2)
+        g.addWidget(QLabel("Người lập bảng:"), 3, 0); g.addWidget(self.e_prep, 3, 1, 1, 2)
+        g.addWidget(QLabel("Kiểm tra / Chủ trì:"), 4, 0); g.addWidget(self.e_chk, 4, 1, 1, 2)
+        g.addWidget(QLabel("Phê duyệt:"), 5, 0); g.addWidget(self.e_appv, 5, 1, 1, 2)
+        g.addWidget(QLabel("Logo Công ty:"), 6, 0); g.addWidget(self.e_logo, 6, 1)
+        b_pick = QPushButton("Chọn ảnh..."); b_pick.clicked.connect(self._pick_logo)
+        g.addWidget(b_pick, 6, 2)
+        lay.addLayout(g)
+
+        self.logo_preview = QLabel("Chưa chọn Logo")
+        self.logo_preview.setAlignment(Qt.AlignCenter)
+        self.logo_preview.setFixedHeight(64)
+        self.logo_preview.setStyleSheet("background-color: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 8px; color: #64748B;")
+        lay.addWidget(self.logo_preview)
+        self._refresh_logo_preview()
+
+        bot = QHBoxLayout()
+        b_clr = QPushButton("Xóa trắng"); b_clr.clicked.connect(self._clear_all)
+        b_save = QPushButton("💾 Lưu thông tin"); b_save.setObjectName("ExcelBtn"); b_save.clicked.connect(self._save)
+        b_cls = QPushButton("Đóng"); b_cls.clicked.connect(self.reject)
+        bot.addWidget(b_clr); bot.addStretch(); bot.addWidget(b_save); bot.addWidget(b_cls)
+        lay.addLayout(bot)
+
+    def _pick_logo(self):
+        p, _ = QFileDialog.getOpenFileName(self, "Chọn ảnh Logo Công ty", "", "Ảnh (*.png *.jpg *.jpeg *.bmp)")
+        if p:
+            self.e_logo.setText(p)
+            self._refresh_logo_preview()
+
+    def _refresh_logo_preview(self):
+        p = self.e_logo.text().strip()
+        if p and os.path.exists(p):
+            pm = QPixmap(p)
+            if not pm.isNull():
+                self.logo_preview.setPixmap(pm.scaled(180, 54, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+                return
+        self.logo_preview.clear()
+        self.logo_preview.setText("Chưa chọn Logo")
+
+    def _clear_all(self):
+        for e in (self.e_comp, self.e_proj, self.e_item, self.e_prep, self.e_chk, self.e_appv, self.e_logo):
+            e.clear()
+        self._refresh_logo_preview()
+
+    def _save(self):
+        save_project_info({
+            "company": self.e_comp.text().strip(),
+            "project": self.e_proj.text().strip(),
+            "item": self.e_item.text().strip(),
+            "prepared_by": self.e_prep.text().strip(),
+            "checked_by": self.e_chk.text().strip(),
+            "approved_by": self.e_appv.text().strip(),
+            "logo_path": self.e_logo.text().strip(),
+        })
+        QMessageBox.information(self, "Đã lưu", "Đã lưu thông tin Dự án / Công ty & Logo cho các lần xuất Excel!")
         self.accept()
 
 
@@ -5481,16 +5677,18 @@ class RebarApp(QMainWindow):
         self.dxf_edit.setPlaceholderText("Chọn hoặc kéo-thả file .DWG / .DXF vào cửa sổ...")
         b_c1 = QPushButton("📂 Chọn CAD"); b_c1.setObjectName("BlueBtn"); b_c1.clicked.connect(self.browse_dxf)
         b_c2 = QPushButton("📁 Nhiều file"); b_c2.setObjectName("TealBtn"); b_c2.clicked.connect(self.browse_multi_dxf)
+        b_c3 = QPushButton("🗂 Thư mục"); b_c3.setObjectName("TopDarkBtn"); b_c3.setToolTip("Quét toàn bộ bản vẽ .dwg/.dxf trong 1 thư mục (Ctrl+Shift+F)"); b_c3.clicked.connect(self.browse_folder_dxf)
         b_read = QPushButton("▶ Đọc CAD"); b_read.setObjectName("PrimaryBtn"); b_read.clicked.connect(self.load_cad_check_data)
 
         l2 = QLabel("File Excel:"); l2.setStyleSheet("font-weight: 700;")
         self.out_edit = QLineEdit()
+        b_proj = QPushButton("🏢 Dự án/Logo"); b_proj.setToolTip("Cài đặt Tên Công ty, Dự án, Hạng mục, Logo & Người ký cho Excel"); b_proj.clicked.connect(lambda: ProjectInfoDialog(self).exec())
         b_save = QPushButton("Nơi lưu..."); b_save.clicked.connect(self.browse_out)
         b_open = QPushButton("Mở Excel"); b_open.clicked.connect(self.open_output_file)
         b_rev = QPushButton("⚖ So sánh Rev"); b_rev.setObjectName("PrimaryBtn"); b_rev.clicked.connect(lambda: RevCompareDialog(self).exec())
 
-        lay.addWidget(l1); lay.addWidget(self.dxf_edit, 3); lay.addWidget(b_c1); lay.addWidget(b_c2); lay.addWidget(b_read)
-        lay.addWidget(l2); lay.addWidget(self.out_edit, 2); lay.addWidget(b_save); lay.addWidget(b_open); lay.addWidget(b_rev)
+        lay.addWidget(l1); lay.addWidget(self.dxf_edit, 3); lay.addWidget(b_c1); lay.addWidget(b_c2); lay.addWidget(b_c3); lay.addWidget(b_read)
+        lay.addWidget(l2); lay.addWidget(self.out_edit, 2); lay.addWidget(b_proj); lay.addWidget(b_save); lay.addWidget(b_open); lay.addWidget(b_rev)
         return card
 
     def _build_filter_and_edit_rows(self):
@@ -5762,6 +5960,7 @@ class RebarApp(QMainWindow):
             ("Escape", self.reset_cad_check_filter),
             ("Ctrl+O", self.browse_dxf),
             ("Ctrl+Shift+O", self.browse_multi_dxf),
+            ("Ctrl+Shift+F", self.browse_folder_dxf),
             ("Ctrl+R", self.load_cad_check_data),
             ("Ctrl+S", self.save_json_data),
             ("Ctrl+L", self.load_json_data),
@@ -5885,6 +6084,40 @@ class RebarApp(QMainWindow):
             self.dxf_edit.setText(" ; ".join(paths))
             self.out_edit.setText(os.path.join(os.path.dirname(paths[0]), "Thong_ke_thep_Tong_Hop_Da_File.xlsx"))
             self.load_cad_check_data(silent=True)
+
+    def browse_folder_dxf(self):
+        folder = QFileDialog.getExistingDirectory(self, "Chọn thư mục chứa các bản vẽ CAD (.dwg / .dxf)")
+        if not folder:
+            return
+        top_files = sorted(
+            os.path.join(folder, fn) for fn in os.listdir(folder)
+            if os.path.isfile(os.path.join(folder, fn)) and fn.lower().endswith((".dwg", ".dxf"))
+        )
+        sub_files = []
+        for r_dir, _, fns in os.walk(folder):
+            for fn in sorted(fns):
+                if fn.lower().endswith((".dwg", ".dxf")):
+                    sub_files.append(os.path.join(r_dir, fn))
+
+        chosen = top_files
+        if len(sub_files) > len(top_files):
+            ans = QMessageBox.question(
+                self, "Quét thư mục con?",
+                f"Thư mục này có {len(top_files)} file CAD ở thư mục chính và {len(sub_files) - len(top_files)} file trong các thư mục con.\n"
+                "Bạn có muốn gộp luôn toàn bộ file trong các thư mục con không?",
+            )
+            if ans == QMessageBox.Yes:
+                chosen = sub_files
+
+        if not chosen:
+            QMessageBox.warning(self, "Không tìm thấy file CAD", f"Không tìm thấy file .DWG hoặc .DXF nào trong:\n{folder}")
+            return
+
+        folder_name = os.path.basename(os.path.normpath(folder)) or "ThuMuc"
+        self.dxf_edit.setText(" ; ".join(chosen))
+        self.out_edit.setText(os.path.join(folder, f"Thong_ke_thep_TongHop_{folder_name}.xlsx"))
+        self.log(f"[Quét Thư mục] Đã tìm thấy {len(chosen)} file CAD trong '{folder_name}'. Đang bóc tách...")
+        self.load_cad_check_data(silent=True)
 
     def browse_out(self):
         path, _ = QFileDialog.getSaveFileName(self, "Lưu file Excel thống kê thép", self.out_edit.text() or "Thong_ke_thep.xlsx", "Excel (*.xlsx)")
@@ -6843,6 +7076,20 @@ class RebarApp(QMainWindow):
         QApplication.quit()
 
 
+def _resolve_app_icon_path() -> str:
+    candidates = []
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        candidates.append(os.path.join(sys._MEIPASS, "app_icon.ico"))
+        candidates.append(os.path.join(sys._MEIPASS, "app_icon.png"))
+    base = _get_app_base_dir()
+    candidates.append(os.path.join(base, "app_icon.ico"))
+    candidates.append(os.path.join(base, "app_icon.png"))
+    for p in candidates:
+        if os.path.exists(p):
+            return p
+    return ""
+
+
 if __name__ == "__main__":
     if len(sys.argv) >= 2:
         in_dxf = sys.argv[1]
@@ -6851,6 +7098,11 @@ if __name__ == "__main__":
     else:
         qt_app = QApplication(sys.argv)
         apply_forced_light_palette(qt_app)
+        ico_p = _resolve_app_icon_path()
+        if ico_p:
+            qt_app.setWindowIcon(QIcon(ico_p))
         win = RebarApp()
+        if ico_p:
+            win.setWindowIcon(QIcon(ico_p))
         win.show()
         sys.exit(qt_app.exec())
