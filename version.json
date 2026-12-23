@@ -1,6 +1,6 @@
 {
-  "version": "5.48",
+  "version": "5.49",
   "download_url": "https://raw.githubusercontent.com/duongtrai1993-lgtm/TKT-CAD/main/app_thong_ke_thep.py",
-  "exe_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/v5.48/ThongKeThep_CAD_PRO_v5_48.exe",
-  "changelog": "v5.48: Icon rieng cho App/EXE, Khung ten Du an & Logo Excel, Quet Thu muc CAD, So quan ly Key khach hang"
+  "exe_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/v5.49/ThongKeThep_CAD_PRO_v5_49.exe",
+  "changelog": "v5.49: Kho Phoi Du lien tuc giua cac dot, So do thanh cat co mau (Sheet 4) & Du toan chi phi - Ham luong kg/m3 (Sheet 5)"
 }
