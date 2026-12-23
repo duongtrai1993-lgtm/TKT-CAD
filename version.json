@@ -1,6 +1,6 @@
 {
-  "version": "5.45",
+  "version": "5.46",
   "download_url": "https://raw.githubusercontent.com/duongtrai1993-lgtm/TKT-CAD/main/app_thong_ke_thep.py",
-  "exe_url": "",
-  "changelog": "v5.45: Khoa toan bo App khi het han dung thu cho den khi kich hoat Key"
+  "exe_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/v5.46/ThongKeThep_CAD_PRO_v5_46.exe",
+  "changelog": "v5.46: Ho tro tu dong cap nhat truc tiep ban dong goi EXE qua GitHub Releases"
 }
