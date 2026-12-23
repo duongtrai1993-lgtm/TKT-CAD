@@ -37,7 +37,7 @@ from openpyxl.drawing.xdr import XDRPositiveSize2D
 from openpyxl.chart import BarChart, Reference
 
 
-APP_VERSION = "5.46"
+APP_VERSION = "5.47"
 IS_FROZEN = bool(getattr(sys, "frozen", False))
 TRIAL_DAYS = 1
 AUTHOR_INFO = {
@@ -6776,7 +6776,7 @@ class RebarApp(QMainWindow):
 
     # ---- Auto-Update ----
     def _startup_auto_check_update(self):
-        if IS_FROZEN:
+        if not self.centralWidget().isEnabled():
             return
         cfg = load_update_config()
         self.update_cfg = cfg
@@ -6787,6 +6787,8 @@ class RebarApp(QMainWindow):
             try:
                 info = check_github_update(cfg, timeout=12)
                 if info.get("has_update"):
+                    if IS_FROZEN and not (info.get("exe_url") or "").strip():
+                        return
                     self.signals.update_found.emit(info)
             except Exception:
                 pass
@@ -6794,15 +6796,25 @@ class RebarApp(QMainWindow):
         threading.Thread(target=_w, daemon=True).start()
 
     def _on_startup_update_found(self, info):
+        if not self.centralWidget().isEnabled():
+            return
         self._pending_update_info = info
         r_ver = info.get("remote_version", "")
-        self.update_btn.setText(f"🔄 Có bản v{r_ver}!")
-        self.update_btn.setObjectName("UpdateGreenBtn")
-        self.update_btn.style().unpolish(self.update_btn)
-        self.update_btn.style().polish(self.update_btn)
-        self.log(f"[Auto-Update] Phát hiện bản mới v{r_ver} trên GitHub (hiện tại v{APP_VERSION}).")
-        msg = f"Đã có phiên bản mới v{r_ver} trên GitHub (hiện tại: v{APP_VERSION}).\nBạn có muốn cập nhật và khởi động lại App ngay bây giờ không?"
+        note = (info.get("changelog") or "").strip()
+        if not IS_FROZEN:
+            self.update_btn.setText(f"🔄 Có bản v{r_ver}!")
+            self.update_btn.setObjectName("UpdateGreenBtn")
+            self.update_btn.style().unpolish(self.update_btn)
+            self.update_btn.style().polish(self.update_btn)
+        self.log(f"[Auto-Update] Phát hiện phiên bản mới v{r_ver} (hiện tại v{APP_VERSION}).")
+        note_blk = f"\nNội dung mới:\n{note}\n" if note else ""
+        msg = (
+            f"Đã có phiên bản mới v{r_ver} (hiện tại: v{APP_VERSION}).\n"
+            f"{note_blk}\n"
+            "Bạn có muốn tự động cập nhật và khởi động lại App ngay bây giờ không?"
+        )
         if QMessageBox.question(self, "Có bản cập nhật mới!", msg) == QMessageBox.Yes:
+            self.chk_summary_lbl.setText(f"⏳ Đang tải bản cập nhật v{r_ver}, vui lòng chờ trong giây lát...")
             self._run_apply_update(info, self.update_cfg)
 
     def _run_apply_update(self, info, cfg):
