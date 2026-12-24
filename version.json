@@ -1,6 +1,6 @@
 {
-  "version": "5.49",
+  "version": "5.50",
   "download_url": "https://raw.githubusercontent.com/duongtrai1993-lgtm/TKT-CAD/main/app_thong_ke_thep.py",
-  "exe_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/v5.49/ThongKeThep_CAD_PRO_v5_49.exe",
-  "changelog": "v5.49: Kho Phoi Du lien tuc giua cac dot, So do thanh cat co mau (Sheet 4) & Du toan chi phi - Ham luong kg/m3 (Sheet 5)"
+  "exe_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/v5.50/ThongKeThep_CAD_PRO_v5_50.exe",
+  "changelog": "v5.50: Ho tro nhan dien bang thep KCS / VietCAD (TH.2..TH.70 — Cot, Dam, San) + Thu vien 65 hinh dang KCS"
 }
