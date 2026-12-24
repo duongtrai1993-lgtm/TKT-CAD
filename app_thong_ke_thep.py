@@ -37,7 +37,7 @@ from openpyxl.drawing.xdr import XDRPositiveSize2D
 from openpyxl.chart import BarChart, Reference
 
 
-APP_VERSION = "5.50"
+APP_VERSION = "5.51"
 IS_FROZEN = bool(getattr(sys, "frozen", False))
 TRIAL_DAYS = 1
 AUTHOR_INFO = {
@@ -263,6 +263,8 @@ def read_dxf_entities(dxf_path: str):
                 bname = ed[2][0].strip() if 2 in ed else ""
                 x = float(ed[10][0]) if 10 in ed else 0.0
                 y = float(ed[20][0]) if 20 in ed else 0.0
+                xscale = abs(float(ed[41][0])) if 41 in ed else 1.0
+                yscale = abs(float(ed[42][0])) if 42 in ed else 1.0
                 has_attrib = int(ed[66][0]) if 66 in ed else 0
                 attribs = {}
                 attrib_coords = {}
@@ -293,6 +295,8 @@ def read_dxf_entities(dxf_path: str):
                     "name": bname,
                     "x": x,
                     "y": y,
+                    "xscale": xscale,
+                    "yscale": yscale,
                     "layer": layer,
                     "attribs": attribs,
                     "attrib_coords": attrib_coords,
@@ -994,6 +998,33 @@ def parse_dxf_components(dxf_path: str):
                     "attribs": {"SECTDET1": norm_title},
                 })
 
+    # Thu thập thêm tiêu đề cấu kiện chuẩn DCE (Dce_KhTenDam, Dce_KhTenNhip, Dce_KhMatCat, DCE_BlockBeam2, DCE_Name)
+    _dce_title_placeholders = {"", "SECTION 1", "TENDAM", "TENNHIP", "TENMATCAT", "MARK", "DCE_COLUMN", "CIRCLE"}
+    for ins in inserts:
+        bn_up = ins["name"].strip().upper()
+        dce_ttl = ""
+        if bn_up in ("DCE_KHTENDAM", "DCE_KHTENNHIP", "DCE_KHMATCAT"):
+            dce_ttl = _get_att_ci(ins["attribs"], "TENDAM", "TENNHIP", "TENMATCAT")
+        elif bn_up == "DCE_BLOCKBEAM2" or (bn_up.startswith("*U") and _get_att_ci(ins["attribs"], "MARK") and _get_att_ci(ins["attribs"], "SIZE")):
+            mk_v = _get_att_ci(ins["attribs"], "MARK")
+            n_v = _get_att_ci(ins["attribs"], "N")
+            if mk_v and mk_v.upper() not in _dce_title_placeholders:
+                m_n = re.search(r"\d+", n_v)
+                n_int = int(m_n.group(0)) if m_n else 1
+                dce_ttl = f"{mk_v} (SL={n_int})" if (n_int > 1 and not sl_pat.search(mk_v)) else mk_v
+        elif bn_up == "DCE_NAME":
+            dce_ttl = _get_att_ci(ins["attribs"], "MARK")
+        dce_ttl = _first_line(dce_ttl).strip()
+        if dce_ttl and dce_ttl.upper() not in _dce_title_placeholders and not sec_pat.match(dce_ttl):
+            if not any(math.hypot(b["x"] - ins["x"], b["y"] - ins["y"]) < 1200 and b["attribs"].get("SECTDET1") == dce_ttl for b in beam_tds):
+                beam_tds.append({
+                    "name": ins["name"],
+                    "x": ins["x"],
+                    "y": ins["y"],
+                    "layer": ins["layer"],
+                    "attribs": {"SECTDET1": dce_ttl},
+                })
+
     if not beam_tds:
         beam_tds = [{"x": 0.0, "y": 1e9, "attribs": {"SECTDET1": os.path.splitext(os.path.basename(dxf_path))[0]}}]
 
@@ -1280,6 +1311,344 @@ def parse_dxf_components(dxf_path: str):
                     }, source_tag="")
 
     # ==========================================================================
+    # NHÓM 1C: BẢNG THỐNG KÊ CỐT THÉP DCE (BLOCK TK1..TK44, TK*R1, TK4DV, TK8A/B,
+    # TK11A, TK12B, TK15A, TK27A/B, TKTUnknown + TenCauKien + TKTitle/TKTitleE)
+    # ==========================================================================
+    def _dce_att_int(att_d, *keys, default=0):
+        for k in keys:
+            raw_v = _get_att_ci(att_d, k)
+            if not raw_v:
+                continue
+            m_n = re.search(r"-?\d+(?:\.\d+)?", raw_v.replace(",", ""))
+            if m_n:
+                return int(round(float(m_n.group(0))))
+        return default
+
+    tk_pat = re.compile(r"^TK(?:\d+(?:R\d+|DV|[A-Z])?|TUnknown)$", re.IGNORECASE)
+    dce_tk_blocks = []
+    for ins in inserts:
+        att = ins["attribs"]
+        is_tk_name = bool(tk_pat.match(ins["name"].strip()))
+        is_tk_duck = (
+            bool(_get_att_ci(att, "SH"))
+            and bool(_get_att_ci(att, "DK"))
+            and bool(_get_att_ci(att, "SUML"))
+            and (bool(_get_att_ci(att, "SL")) or bool(_get_att_ci(att, "TSL")))
+            and not bool(_get_att_ci(att, "DAI"))
+        )
+        if not (is_tk_name or is_tk_duck):
+            continue
+        # Bỏ qua các block mẫu chưa điền số liệu (vd: Form 5.dwg có sumL='sumL', SL='SL')
+        dia_chk = _dce_att_int(att, "DK", default=0)
+        len_chk = _dce_att_int(att, "SUML", "L", default=0)
+        sl_chk = _dce_att_int(att, "SL", default=0)
+        tsl_chk = _dce_att_int(att, "TSL", default=0)
+        if dia_chk > 0 and len_chk > 0 and (sl_chk > 0 or tsl_chk > 0):
+            dce_tk_blocks.append(ins)
+
+    if dce_tk_blocks:
+        # Tách các bảng DCE theo cột X (mỗi bảng DCE chuẩn rộng 192.5 * scale)
+        tk_tables = []
+        for ins in sorted(dce_tk_blocks, key=lambda z: z["x"]):
+            sc_i = max(0.1, float(ins.get("xscale", 1.0) or 1.0))
+            tol_x = max(20.0, 25.0 * sc_i)
+            placed = False
+            for tbl in tk_tables:
+                if abs(ins["x"] - tbl[0]["x"]) <= tol_x:
+                    tbl.append(ins)
+                    placed = True
+                    break
+            if not placed:
+                tk_tables.append([ins])
+
+        _tenck_ph = {"", "TÊN CẤU KIỆN", "TENCAUKIEN", "TEN CAU KIEN"}
+        dce_tenck_blocks = [
+            ins for ins in inserts
+            if (ins["name"].strip().upper() == "TENCAUKIEN" or _get_att_ci(ins["attribs"], "TENCAUKIEN"))
+            and _get_att_ci(ins["attribs"], "TENCAUKIEN").strip().upper() not in _tenck_ph
+        ]
+        subtotal_dce_kw = re.compile(r"(?:tổng\s*hợp|tổng\s*cộng|cộng\s*thép|sub\s*total|total\s*weight)", re.IGNORECASE)
+        hdr_dce_skip_kw = re.compile(
+            r"^(?:BẢNG\s+THỐNG\s+KÊ|SUMMARY\s+QUANTITY|TÊN|CẤU|KIỆN|HOST|BAR|SH|HÌNH\s+DẠNG|ĐƯỜNG|KÍNH|CHIỀU\s+DÀI|SỐ\s+LƯỢNG|TỔNG|KHỐI\s+LƯỢNG|\(mm\)|\(m\)|\(kg\))$",
+            re.IGNORECASE,
+        )
+        sl_dce_txt_pat = re.compile(r"(?:SỐ\s*LƯỢNG|SL|S\.L)\s*[:=]\s*(\d+)", re.IGNORECASE)
+
+        dce_comp_seq = 0
+        for tbl_rows in sorted(tk_tables, key=lambda t: (-max(r["y"] for r in t), min(r["x"] for r in t))):
+            tbl_rows.sort(key=lambda z: -z["y"])
+            table_x = sum(r["x"] for r in tbl_rows) / len(tbl_rows)
+            y_tbl_max = tbl_rows[0]["y"]
+            y_tbl_min = tbl_rows[-1]["y"]
+
+            # Ước lượng tỷ lệ bảng từ xscale và khoảng cách bước dòng thực tế (chuẩn DCE = 8.0 * scale)
+            xscales = sorted(max(0.1, float(r.get("xscale", 1.0) or 1.0)) for r in tbl_rows)
+            sc_tbl = xscales[len(xscales) // 2]
+            pos_dys = sorted(
+                tbl_rows[k]["y"] - tbl_rows[k + 1]["y"]
+                for k in range(len(tbl_rows) - 1)
+                if (tbl_rows[k]["y"] - tbl_rows[k + 1]["y"]) > 1e-3
+            )
+            med_dy = pos_dys[len(pos_dys) // 2] if pos_dys else (8.0 * sc_tbl)
+            if sc_tbl <= 1.01 and med_dy > 12.0:
+                sc_tbl = med_dy / 8.0
+            row_step = max(8.0 * sc_tbl, med_dy)
+
+            tbl_subtotals = [
+                t for t in texts
+                if (table_x - 25.0 * sc_tbl) <= t["x"] <= (table_x + 210.0 * sc_tbl)
+                and subtotal_dce_kw.search(_first_line(t.get("text", "")))
+            ]
+            tbl_tenck = sorted([
+                b for b in dce_tenck_blocks
+                if (table_x - 35.0 * sc_tbl) <= b["x"] <= (table_x + 50.0 * sc_tbl)
+                and (y_tbl_min - 4.0 * row_step) <= b["y"] <= (y_tbl_max + 4.0 * row_step)
+            ], key=lambda z: -z["y"])
+
+            def _nearest_dce_tc(row_y):
+                if not tbl_tenck:
+                    return None
+                return min(tbl_tenck, key=lambda tb: abs(tb["y"] - row_y))
+
+            # Chia các dòng TK* trong bảng thành từng cấu kiện
+            groups = [[tbl_rows[0]]]
+            for r_cur in tbl_rows[1:]:
+                r_prev = groups[-1][-1]
+                dy = r_prev["y"] - r_cur["y"]
+                has_sub_between = any(r_cur["y"] < st["y"] < r_prev["y"] for st in tbl_subtotals)
+                sh_prev_s = (_get_att_ci(r_prev["attribs"], "SH") or "").strip()
+                sh_cur_s = (_get_att_ci(r_cur["attribs"], "SH") or "").strip()
+                sh_reset = bool(
+                    len(tbl_tenck) >= 2
+                    and sh_cur_s
+                    and sh_prev_s
+                    and sh_sort_key(sh_cur_s) < sh_sort_key(sh_prev_s)
+                    and any(tb["y"] <= r_cur["y"] + row_step * 0.6 for tb in tbl_tenck)
+                )
+                tc_switch = bool(len(tbl_tenck) >= 2 and (_nearest_dce_tc(r_cur["y"]) is not _nearest_dce_tc(r_prev["y"])))
+                if has_sub_between or dy > row_step * 2.15 or sh_reset or tc_switch:
+                    groups.append([r_cur])
+                else:
+                    groups[-1].append(r_cur)
+
+            for grp in groups:
+                dce_comp_seq += 1
+                y_max = grp[0]["y"]
+                y_min = grp[-1]["y"]
+                y_mid = (y_max + y_min) / 2.0
+
+                comp_title = ""
+                sl_explicit = 0
+
+                # Ưu tiên 1: Block TenCauKien nằm cùng vùng dọc với nhóm dòng TK*
+                cand_tcs = [
+                    tb for tb in tbl_tenck
+                    if (y_min - 2.0 * row_step) <= tb["y"] <= (y_max + 2.5 * row_step)
+                ]
+                if cand_tcs:
+                    matched_tc = min(cand_tcs, key=lambda tb: abs(tb["y"] - y_mid))
+                    comp_title = _first_line(_get_att_ci(matched_tc["attribs"], "TENCAUKIEN")).strip()
+                    sl_explicit = _dce_att_int(matched_tc["attribs"], "SOCAUKIEN", "SLCK", "SL", default=0)
+
+                # Ưu tiên 2: Nhãn TEXT ở cột trái (0..15*scale)
+                if not comp_title:
+                    left_txts = [
+                        t for t in texts
+                        if (table_x - 30.0 * sc_tbl) <= t["x"] <= (table_x + 25.0 * sc_tbl)
+                        and (y_min - 1.5 * row_step) <= t["y"] <= (y_max + 2.0 * row_step)
+                    ]
+                    name_cands = []
+                    for lt in left_txts:
+                        s_ln = _first_line(lt.get("text", "")).strip()
+                        if not s_ln or hdr_dce_skip_kw.match(s_ln) or subtotal_dce_kw.search(s_ln):
+                            continue
+                        m_sld = sl_dce_txt_pat.search(s_ln)
+                        if m_sld:
+                            sl_explicit = max(1, int(m_sld.group(1)))
+                            cleaned_rem = sl_dce_txt_pat.sub("", s_ln).strip(" ()-–:|")
+                            if cleaned_rem:
+                                name_cands.append((abs(lt["y"] - y_mid), cleaned_rem))
+                        else:
+                            c_nm = s_ln[1:-1].strip() if (s_ln.startswith("(") and s_ln.endswith(")") and s_ln.count("(") == 1) else s_ln
+                            name_cands.append((abs(lt["y"] - y_mid), c_nm))
+                    if name_cands:
+                        name_cands.sort(key=lambda z: z[0])
+                        comp_title = name_cands[0][1]
+
+                if not comp_title:
+                    comp_title = f"Cấu kiện DCE #{dce_comp_seq}"
+
+                # Xác định SL cấu kiện từ SOCAUKIEN / SKC / tỷ số TSL / SL
+                skc_vals = [v for r in grp for v in (_dce_att_int(r["attribs"], "SKC", default=0),) if v > 0]
+                tsl_ratios = []
+                for row_ins in grp:
+                    sl1_r = _dce_att_int(row_ins["attribs"], "SL", default=0)
+                    tsl_r = _dce_att_int(row_ins["attribs"], "TSL", default=0)
+                    if sl1_r > 0 and tsl_r >= sl1_r and (tsl_r % sl1_r == 0):
+                        tsl_ratios.append(tsl_r // sl1_r)
+                if sl_explicit > 0:
+                    sl_ck = sl_explicit
+                elif skc_vals:
+                    sl_ck = Counter(skc_vals).most_common(1)[0][0]
+                elif tsl_ratios:
+                    sl_ck = Counter(tsl_ratios).most_common(1)[0][0]
+                else:
+                    sl_ck = 1
+
+                raw_title_dce = comp_title if sl_pat.search(comp_title) else f"{comp_title} (SL={sl_ck})"
+
+                for row_ins in grp:
+                    att = row_ins["attribs"]
+                    sh_v = (_get_att_ci(att, "SH") or "1").strip()
+                    dia_v = _dce_att_int(att, "DK", default=0)
+                    L_v = _dce_att_int(att, "SUML", "L", default=0)
+                    if dia_v <= 0 or L_v <= 0:
+                        continue
+                    sl1_v = _dce_att_int(att, "SL", default=0)
+                    skc_v = _dce_att_int(att, "SKC", default=0)
+                    tsl_v = _dce_att_int(att, "TSL", default=0)
+                    if sl1_v > 0 and (skc_v == sl_ck or skc_v == 0):
+                        cnt_1ck = sl1_v
+                    elif tsl_v > 0 and sl_ck > 0 and tsl_v % sl_ck == 0:
+                        cnt_1ck = tsl_v // sl_ck
+                    else:
+                        cnt_1ck = max(1, sl1_v or tsl_v)
+
+                    l_v = _dce_att_int(att, "L", default=0)
+                    l1_v = _dce_att_int(att, "L1", default=0)
+                    l2_v = _dce_att_int(att, "L2", default=0)
+                    l3_v = _dce_att_int(att, "L3", default=0)
+                    l4_v = _dce_att_int(att, "L4", default=0)
+                    l5_v = _dce_att_int(att, "L5", default=0)
+                    l6_v = _dce_att_int(att, "L6", default=0)
+                    m_v = _dce_att_int(att, "M", default=0)
+                    m1_v = _dce_att_int(att, "M1", default=0)
+                    m2_v = _dce_att_int(att, "M2", default=0)
+                    d_v = _dce_att_int(att, "D", default=0)
+                    x_v = _dce_att_int(att, "X", default=0)
+                    b_up = row_ins["name"].strip().upper()
+
+                    extra_note_parts = []
+                    if b_up == "TK1":
+                        stype, dims, vmap = "straight", {"F": L_v}, {"F": "top"}
+                    elif b_up == "TK2":
+                        stype, vmap = "l_left_down", {"F": "bottom"}
+                        if 0 < l1_v < L_v:
+                            dims = {"D": l1_v, "F": L_v - l1_v}
+                            extra_note_parts.append(f"Móc L trái xuống: {l1_v}+{L_v - l1_v}")
+                        else:
+                            dims = {"F": L_v}
+                    elif b_up == "TK3":
+                        stype, vmap = "l_right_down", {"F": "bottom"}
+                        if 0 < l2_v < L_v:
+                            dims = {"F": L_v - l2_v, "H": l2_v}
+                            extra_note_parts.append(f"Móc L phải xuống: {L_v - l2_v}+{l2_v}")
+                        else:
+                            dims = {"F": L_v}
+                    elif b_up == "TK4":
+                        stype, vmap = "u_down", {"F": "bottom"}
+                        if l1_v > 0 and l3_v > 0 and (l1_v + l3_v) < L_v:
+                            mid_l = L_v - l1_v - l3_v
+                            dims = {"D": l1_v, "F": mid_l, "H": l3_v}
+                            extra_note_parts.append(f"Chữ U xuống: {l1_v}+{mid_l}+{l3_v}")
+                        else:
+                            dims = {"F": L_v}
+                    elif b_up == "TK5":
+                        stype, vmap = "l_left_up", {"F": "top"}
+                        if 0 < l1_v < L_v:
+                            dims = {"D": l1_v, "F": L_v - l1_v}
+                            extra_note_parts.append(f"Móc L trái lên: {l1_v}+{L_v - l1_v}")
+                        else:
+                            dims = {"F": L_v}
+                    elif b_up == "TK6":
+                        stype, vmap = "l_right_up", {"F": "top"}
+                        if 0 < l2_v < L_v:
+                            dims = {"F": L_v - l2_v, "H": l2_v}
+                            extra_note_parts.append(f"Móc L phải lên: {L_v - l2_v}+{l2_v}")
+                        else:
+                            dims = {"F": L_v}
+                    elif b_up == "TK7":
+                        stype, vmap = "u_up", {"F": "top"}
+                        if l1_v > 0 and l3_v > 0 and (l1_v + l3_v) < L_v:
+                            mid_l = L_v - l1_v - l3_v
+                            dims = {"D": l1_v, "F": mid_l, "H": l3_v}
+                            extra_note_parts.append(f"Chữ U lên: {l1_v}+{mid_l}+{l3_v}")
+                        else:
+                            dims = {"F": L_v}
+                    elif b_up == "TK8":
+                        stype = "TK8" if "TK8" in DCE_TK_SHAPES_LIB else "c_tie"
+                        vmap = {"F": "top"}
+                        if m1_v > 0 and m2_v > 0 and (m1_v + m2_v) < L_v:
+                            body_l = L_v - m1_v - m2_v
+                            dims = {"D": m1_v, "F": body_l, "H": m2_v}
+                            extra_note_parts.append(f"Móc 2 đầu: {m1_v}+{body_l}+{m2_v}")
+                        else:
+                            dims = {"F": L_v}
+                    elif b_up == "TK8A":
+                        stype, vmap = "hook_135_90", {"F": "top"}
+                        if m_v > 0 and l2_v > 0 and (m_v + l2_v) < L_v:
+                            dims = {"D": m_v, "F": L_v - m_v - l2_v, "H": l2_v}
+                            extra_note_parts.append(f"Đai móc 135°-90°: {m_v}+{L_v - m_v - l2_v}+{l2_v}")
+                        elif m_v > 0 and m_v < L_v:
+                            dims = {"D": m_v, "F": L_v - m_v}
+                        else:
+                            dims = {"F": L_v}
+                    elif b_up == "TK8B":
+                        stype, vmap = "c_tie", {"F": "top"}
+                        if m1_v > 0 and m2_v > 0 and (m1_v + m2_v) < L_v:
+                            dims = {"D": m1_v, "F": L_v - m1_v - m2_v, "H": m2_v}
+                            extra_note_parts.append(f"Đai C 135°-135°: {m1_v}+{L_v - m1_v - m2_v}+{m2_v}")
+                        else:
+                            dims = {"F": L_v}
+                    elif b_up == "TK9":
+                        if l1_v > 0 and l2_v > 0 and 2 * (l1_v + l2_v) <= L_v:
+                            rem_h = L_v - 2 * (l1_v + l2_v)
+                            g_h = m_v if (m_v > 0 and m_v <= rem_h) else (rem_h // 2)
+                            h_h = rem_h - g_h
+                            stype = "stirrup"
+                            dims = {"D": l1_v, "E": l2_v, "G": g_h, "H": h_h}
+                            vmap = {"E": "bottom", "G": "top"}
+                            extra_note_parts.append(f"Đai kín {l1_v}×{l2_v}, móc {g_h}/{h_h}")
+                        else:
+                            stype = "TK9" if "TK9" in DCE_TK_SHAPES_LIB else "straight"
+                            dims, vmap = {"F": L_v}, {"F": "top"}
+                    else:
+                        stype = b_up if b_up in DCE_TK_SHAPES_LIB else "straight"
+                        vmap = {"F": "top"}
+                        segs_pos = [v for v in (l1_v, l2_v, l3_v, l4_v, l5_v) if v > 0]
+                        if len(segs_pos) == 2 and sum(segs_pos) == L_v:
+                            dims = {"D": segs_pos[0], "F": segs_pos[1]}
+                        elif len(segs_pos) == 3 and sum(segs_pos) == L_v:
+                            dims = {"D": segs_pos[0], "F": segs_pos[1], "H": segs_pos[2]}
+                        elif len(segs_pos) == 4 and sum(segs_pos) == L_v:
+                            dims = {"D": segs_pos[0], "E": segs_pos[1], "G": segs_pos[2], "H": segs_pos[3]}
+                        elif len(segs_pos) == 5 and sum(segs_pos) == L_v:
+                            dims = {"D": segs_pos[0], "E": segs_pos[1], "F": segs_pos[2], "G": segs_pos[3], "H": segs_pos[4]}
+                        elif m1_v > 0 and m2_v > 0 and len(segs_pos) in (1, 2, 3) and (m1_v + sum(segs_pos) + m2_v == L_v):
+                            comb = [m1_v] + segs_pos + [m2_v]
+                            keys_c = ["D", "F", "H"] if len(comb) == 3 else (["D", "E", "G", "H"] if len(comb) == 4 else ["D", "E", "F", "G", "H"])
+                            dims = dict(zip(keys_c, comb))
+                        else:
+                            dims = {"F": L_v}
+                            raw_parts = [
+                                f"{k}={v}" for k, v in (
+                                    ("L", l_v), ("L1", l1_v), ("L2", l2_v), ("L3", l3_v),
+                                    ("L4", l4_v), ("L5", l5_v), ("L6", l6_v),
+                                    ("M", m_v), ("M1", m1_v), ("M2", m2_v), ("D", d_v), ("X", x_v),
+                                )
+                                if v > 0 and not (k == "L" and v == L_v)
+                            ]
+                            if raw_parts:
+                                extra_note_parts.append(", ".join(raw_parts))
+
+                    note_dce = f"[DCE {b_up}] " + ("; ".join(extra_note_parts) if extra_note_parts else f"L={L_v:,}mm")
+                    _add_item_to_beam(raw_title_dce, {
+                        "sh": sh_v, "dia": dia_v, "L": L_v, "cnt_per_ck": cnt_1ck,
+                        "stype": stype, "dims": dims, "vmap": vmap,
+                        "note": note_dce, "y": row_ins["y"], "x": row_ins["x"],
+                    }, source_tag="")
+
+    # ==========================================================================
     # NHÓM 2: HBC_DETAIL ([SH] cntØdia/L=len) + HBC_BLOCK1 + KCS_TEXT/SOTHEP
     # ==========================================================================
     det_pat = re.compile(
@@ -1403,15 +1772,37 @@ def parse_dxf_components(dxf_path: str):
             }, source_tag="Loại 2 - HBC_DETAIL")
 
     # ==========================================================================
-    # NHÓM 3: DCE (Dce_KhtThepDai2: DKVAKC, SH, VITRI + DCE_ThepDai)
+    # NHÓM 3: DCE CALLOUTS (9 block chuẩn DCE + dynamic *Uxxx có DKVAKC + SH/SHT)
+    # Dce_KhtThepDai, Dce_KhtThepDai2, Dce_KhtThepLop1Phai, Dce_KhtThepLop1Trai,
+    # Dce_KhtMcThepChu, Dce_KhtMcThepTangCuong, Dce_KhtMcThepTangCuongLoai2,
+    # Dce_KhThepSan, DCE_Slab
     # ==========================================================================
+    _DCE_CALLOUT_BLOCKS = {
+        "DCE_KHTTHEPDAI", "DCE_KHTTHEPDAI2",
+        "DCE_KHTTHEPLOP1PHAI", "DCE_KHTTHEPLOP1TRAI",
+        "DCE_KHTMCTHEPCHU", "DCE_KHTMCTHEPTANGCUONG", "DCE_KHTMCTHEPTANGCUONGLOAI2",
+        "DCE_KHTHEPSAN", "DCE_SLAB",
+    }
     dce_items_raw = [
         ins for ins in inserts
-        if ins["name"].upper() == "DCE_KHTTHEPDAI2" or (_get_att_ci(ins["attribs"], "DKVAKC") and "DCE" in ins["name"].upper())
+        if ins["name"].strip().upper() in _DCE_CALLOUT_BLOCKS
+        or (
+            _get_att_ci(ins["attribs"], "DKVAKC")
+            and (
+                "DCE" in ins["name"].upper()
+                or (ins["name"].startswith("*U") and bool(_get_att_ci(ins["attribs"], "SH", "SHT", "SH2")))
+            )
+        )
     ]
     if dce_items_raw:
-        dce_long_pat = re.compile(r"^(?:(?P<cnt>\d+)\s*[x×*]?\s*)?Ø\s*(?P<dia>\d+)\s*\(\s*L\s*=\s*(?P<len>\d+)\s*\)$", re.IGNORECASE)
-        dce_stir_pat = re.compile(r"^(?:(?P<cnt>\d+)\s*[x×*]?\s*)?Ø\s*(?P<dia>\d+)\s*a\s*(?P<sp>\d+)$", re.IGNORECASE)
+        dce_long_pat = re.compile(
+            r"^(?:(?P<grp>\d+)\s*[x×*]\s*)?(?:(?P<cnt>\d+)\s*[x×*]?\s*)?(?:Ø|(?<![A-Za-z])D)\s*(?P<dia>\d+)(?:\s*a\s*(?P<sp>\d+))?\s*(?:\(\s*L\s*=\s*(?P<len1>\d+)\s*\)|[/,;:\-\s]+L\s*=\s*(?P<len2>\d+))$",
+            re.IGNORECASE,
+        )
+        dce_stir_pat = re.compile(
+            r"^(?:(?P<grp>\d+)\s*[x×*]\s*)?(?:(?P<cnt>\d+)\s*[x×*]?\s*)?(?:Ø|(?<![A-Za-z])D)\s*(?P<dia>\d+)\s*a\s*(?P<sp>\d+)$",
+            re.IGNORECASE,
+        )
 
         b_dce, h_dce = 250, 550
         found_poly_h = False
@@ -1426,7 +1817,6 @@ def parse_dxf_components(dxf_path: str):
         if not found_poly_h and dce_items_raw:
             avg_x = sum(z["x"] for z in dce_items_raw) / len(dce_items_raw)
             avg_y = sum(z["y"] for z in dce_items_raw) / len(dce_items_raw)
-            # Parse measurement from all_entities if available
             meas_cands = []
             for et, ly, xx, yy, info_s in all_entities:
                 if et == "DIMENSION" and math.hypot(xx - avg_x, yy - avg_y) < 30000:
@@ -1441,8 +1831,19 @@ def parse_dxf_components(dxf_path: str):
                 h_dce = max(200, meas_cands[-1] - 50)
         L_stir_dce = 2 * (b_dce + h_dce) + 100 + 100
 
-        # Lấy tên trục đầu và trục cuối từ Dce_KhTenTruc nếu không có text tiêu đề dầm riêng
-        truc_ins = sorted([ins for ins in inserts if ins["name"] == "Dce_KhTenTruc"], key=lambda z: z["x"])
+        # Kiểm tra xem bản vẽ có thép dọc DCE (có L=) hoặc polyline DCE_ThepDai thật không
+        # (chống phát sinh dữ liệu rác khi mở file template trống như Form 5.dwg)
+        has_dce_context = found_poly_h or any(
+            dce_long_pat.match(_get_att_ci(it["attribs"], "DKVAKC"))
+            or dce_long_pat.match(_get_att_ci(it["attribs"], "DKVAKC2"))
+            for it in dce_items_raw
+        )
+
+        # Lấy tên trục đầu và trục cuối từ Dce_KhTenTruc / Dce_TenTruc nếu không có text tiêu đề dầm riêng
+        truc_ins = sorted(
+            [ins for ins in inserts if ins["name"].strip().upper() in ("DCE_KHTENTRUC", "DCE_TENTRUC")],
+            key=lambda z: z["x"],
+        )
         if len(truc_ins) >= 2:
             t1 = _get_att_ci(truc_ins[0]["attribs"], "TRUC")
             t2 = _get_att_ci(truc_ins[-1]["attribs"], "TRUC")
@@ -1454,48 +1855,73 @@ def parse_dxf_components(dxf_path: str):
         y_mid_dce = (max(ys_dce) + min(ys_dce)) / 2.0
 
         for ins in dce_items_raw:
-            dk_txt = _get_att_ci(ins["attribs"], "DKVAKC")
-            sh_c = (_get_att_ci(ins["attribs"], "SH", "SH2") or "1").strip()
-            if not dk_txt:
-                continue
-            m_l = dce_long_pat.match(dk_txt)
-            m_s = dce_stir_pat.match(dk_txt)
-            if not (m_l or m_s):
-                continue
+            sh_raw = (_get_att_ci(ins["attribs"], "SH", "SHT", "SH2") or "1").strip()
+            sh_c = "1" if sh_raw.upper() == "NN" else sh_raw
+            vitri_txt = _get_att_ci(ins["attribs"], "VITRI")
+            dk_pairs = []
+            dk1 = _get_att_ci(ins["attribs"], "DKVAKC")
+            if dk1:
+                dk_pairs.append((dk1, sh_c))
+            dk2 = _get_att_ci(ins["attribs"], "DKVAKC2")
+            if dk2 and dk2 != dk1:
+                sh2_raw = (_get_att_ci(ins["attribs"], "SH2") or f"{sh_c}.2").strip()
+                dk_pairs.append((dk2, f"{sh_c}.2" if sh2_raw.upper() == "NN" else sh2_raw))
 
-            # Kiểm tra xem có tiêu đề dầm thực sự nằm ngay trong khung DCE (< 20.000mm) không
-            local_dce_titles = [
-                b for b in beam_tds
-                if math.hypot(b["x"] - ins["x"], b["y"] - ins["y"]) < 20000
-            ]
-            b_title = local_dce_titles[0]["attribs"]["SECTDET1"].strip() if local_dce_titles else default_dce_title
+            for dk_txt, sh_use in dk_pairs:
+                m_l = dce_long_pat.match(dk_txt)
+                m_s = dce_stir_pat.match(dk_txt)
+                if not (m_l or m_s):
+                    continue
 
-            if m_l:
-                cnt_c = int(m_l.group("cnt")) if m_l.group("cnt") else 1
-                dia_c = int(m_l.group("dia"))
-                L_c = int(m_l.group("len"))
-                if L_c >= 11700 or sh_c.startswith(("1.2", "1.3", "2.2", "2.3", "3")):
-                    stype, dims, vmap, sdesc = "straight", {"F": L_c}, {"F": "top"}, f"Thanh thẳng L={L_c}mm"
-                else:
-                    hook_l = 410 if ins["y"] > y_mid_dce else 290
-                    stype, dims, vmap, sdesc = "l_left_up", {"D": hook_l, "F": max(50, L_c - hook_l)}, {"F": "top"}, f"Thanh có móc {hook_l}+{L_c - hook_l}mm"
-                layer_pos = "Thép lớp trên" if ins["y"] > y_mid_dce else "Thép lớp dưới"
-                _add_item_to_beam(b_title, {
-                    "sh": sh_c, "dia": dia_c, "L": L_c, "cnt_per_ck": cnt_c,
-                    "stype": stype, "dims": dims, "vmap": vmap,
-                    "note": f"[DCE] {layer_pos} ({sdesc})" + (" [Cây 11,7m]" if L_c >= 11700 else ""),
-                    "y": ins["y"], "x": ins["x"],
-                }, source_tag="Loại 3 - DCE")
-            elif m_s:
-                cnt_c = int(m_s.group("cnt")) if m_s.group("cnt") else 1
-                dia_c, sp_c = int(m_s.group("dia")), int(m_s.group("sp"))
-                _add_item_to_beam(b_title, {
-                    "sh": sh_c, "dia": dia_c, "L": L_stir_dce, "cnt_per_ck": cnt_c,
-                    "stype": "stirrup", "dims": {"D": h_dce, "E": b_dce, "G": 100, "H": 100},
-                    "vmap": {"E": "bottom", "G": "top"},
-                    "note": f"[DCE] Thép đai Ø{dia_c}a{sp_c} ({h_dce}×{b_dce}, móc 100/100)",
-                    "y": ins["y"], "x": ins["x"],
-                }, source_tag="Loại 3 - DCE")
+                # Kiểm tra xem có tiêu đề dầm thực sự nằm ngay trong khung DCE (< 20.000mm) không
+                local_dce_titles = sorted(
+                    [b for b in beam_tds if math.hypot(b["x"] - ins["x"], b["y"] - ins["y"]) < 20000],
+                    key=lambda b: math.hypot(b["x"] - ins["x"], b["y"] - ins["y"]),
+                )
+                b_title = local_dce_titles[0]["attribs"]["SECTDET1"].strip() if local_dce_titles else default_dce_title
+
+                if m_l:
+                    grp_c = int(m_l.group("grp")) if m_l.group("grp") else 1
+                    raw_cnt = int(m_l.group("cnt")) if m_l.group("cnt") else 1
+                    cnt_c = grp_c * raw_cnt
+                    dia_c = int(m_l.group("dia"))
+                    sp_c = m_l.group("sp") or ""
+                    L_c = int(m_l.group("len1") or m_l.group("len2"))
+                    best_p_dce, _ = reverse_find_nearest_polyline(ins["x"], ins["y"], polylines, max_dist=1200.0)
+                    shape_pts_dce = None
+                    if best_p_dce is not None:
+                        stype, dims, vmap, sdesc = classify_rebar_1row(best_p_dce["pts"], L_c, {}, best_p_dce["layer"])
+                        shape_pts_dce = normalize_poly_pts(best_p_dce["pts"])
+                    elif L_c >= 11700 or sh_use.startswith(("1.2", "1.3", "2.2", "2.3", "3")) or sp_c:
+                        stype, dims, vmap, sdesc = "straight", {"F": L_c}, {"F": "top"}, f"Thanh thẳng L={L_c}mm"
+                    else:
+                        hook_l = 410 if ins["y"] > y_mid_dce else 290
+                        stype, dims, vmap, sdesc = "l_left_up", {"D": hook_l, "F": max(50, L_c - hook_l)}, {"F": "top"}, f"Thanh có móc {hook_l}+{L_c - hook_l}mm"
+                    if sp_c or ins["name"].strip().upper() in ("DCE_KHTHEPSAN", "DCE_SLAB"):
+                        layer_pos = f"Thép sàn/rải a{sp_c}" if sp_c else "Thép sàn"
+                    else:
+                        layer_pos = vitri_txt or ("Thép lớp trên" if ins["y"] > y_mid_dce else "Thép lớp dưới")
+                    _add_item_to_beam(b_title, {
+                        "sh": sh_use, "dia": dia_c, "L": L_c, "cnt_per_ck": cnt_c,
+                        "stype": stype, "dims": dims, "vmap": vmap, "shape_pts": shape_pts_dce,
+                        "note": f"[DCE] {layer_pos} ({sdesc})" + (" [Cây 11,7m]" if L_c >= 11700 else ""),
+                        "y": ins["y"], "x": ins["x"],
+                    }, source_tag="Loại 3 - DCE")
+                elif m_s:
+                    # Chỉ xuất thép đai không có L= khi có số thanh tường minh hoặc có ngữ cảnh dầm DCE thật
+                    if not (m_s.group("cnt") or has_dce_context):
+                        continue
+                    grp_c = int(m_s.group("grp")) if m_s.group("grp") else 1
+                    raw_cnt = int(m_s.group("cnt")) if m_s.group("cnt") else 1
+                    cnt_c = grp_c * raw_cnt
+                    dia_c, sp_c = int(m_s.group("dia")), int(m_s.group("sp"))
+                    _add_item_to_beam(b_title, {
+                        "sh": sh_use, "dia": dia_c, "L": L_stir_dce, "cnt_per_ck": cnt_c,
+                        "stype": "stirrup", "dims": {"D": h_dce, "E": b_dce, "G": 100, "H": 100},
+                        "vmap": {"E": "bottom", "G": "top"},
+                        "note": f"[DCE] Thép đai Ø{dia_c}a{sp_c} ({h_dce}×{b_dce}, móc 100/100)",
+                        "y": ins["y"], "x": ins["x"],
+                    }, source_tag="Loại 3 - DCE")
 
     # ==========================================================================
     # NHÓM 4: GHI CHÚ THÉP DẠNG TEXT / MTEXT RỜI NGOÀI KATA
@@ -1563,6 +1989,9 @@ KATA_SHAPES_LIB = _json_kata.loads(r'''{"dang01":[[[0.0,0.5],[1.0,0.5]]],"dang02
 
 # Thư viện 65 hình dạng KCS / VietCAD chuẩn (TH.2 .. TH.70) trích xuất từ Mau MBCK Dam, San.dwg
 KCS_TH_SHAPES_LIB = _json_kata.loads(r'''{"TH.2":[[[0.0,0.5],[1.0,0.5]]],"TH.3":[[[0.065,1.0],[0.018,1.0]],[[0.018,1.0],[0.01,0.946]],[[0.01,0.946],[0.002,0.746]],[[0.002,0.746],[0.0,0.5]],[[0.0,0.5],[0.001,0.325]],[[0.001,0.325],[0.005,0.166]],[[0.005,0.166],[0.009,0.073]],[[0.009,0.073],[0.018,0.0]],[[0.018,0.0],[0.043,0.0]],[[0.043,0.0],[0.982,0.0]],[[0.982,0.0],[0.993,0.106]],[[0.993,0.106],[0.998,0.277]],[[0.998,0.277],[1.0,0.5]],[[1.0,0.5],[0.999,0.657]],[[0.999,0.657],[0.994,0.877]],[[0.994,0.877],[0.987,0.984]],[[0.987,0.984],[0.982,1.0]],[[0.982,1.0],[0.935,1.0]]],"TH.4":[[[0.924,1.0],[0.979,1.0]],[[0.979,1.0],[0.989,0.943]],[[0.989,0.943],[0.995,0.821]],[[0.995,0.821],[0.998,0.701]],[[0.998,0.701],[1.0,0.58]],[[1.0,0.58],[1.0,0.5]],[[1.0,0.5],[0.999,0.355]],[[0.999,0.355],[0.997,0.233]],[[0.997,0.233],[0.993,0.136]],[[0.993,0.136],[0.988,0.053]],[[0.988,0.053],[0.984,0.013]],[[0.984,0.013],[0.979,0.0]],[[0.979,0.0],[0.962,0.0]],[[0.962,0.0],[0.021,0.0]],[[0.021,0.0],[0.015,0.022]],[[0.015,0.022],[0.01,0.067]],[[0.01,0.067],[0.007,0.118]],[[0.007,0.118],[0.005,0.183]],[[0.005,0.183],[0.003,0.243]],[[0.003,0.243],[0.001,0.33]],[[0.001,0.33],[0.0,0.5]],[[0.0,0.5],[0.0,0.569]],[[0.0,0.569],[0.001,0.659]],[[0.001,0.659],[0.002,0.736]],[[0.002,0.736],[0.005,0.812]],[[0.005,0.812],[0.006,0.862]],[[0.006,0.862],[0.009,0.918]],[[0.009,0.918],[0.014,0.973]],[[0.014,0.973],[0.021,1.0]],[[0.021,1.0],[0.024,1.0]],[[0.024,1.0],[0.03,1.0]],[[0.03,1.0],[0.076,1.0]]],"TH.6":[[[1.0,1.0],[0.0,1.0]],[[0.0,1.0],[0.0,0.0]]],"TH.7":[[[1.0,1.0],[0.0,1.0]],[[0.0,1.0],[0.0,0.13]],[[0.0,0.13],[0.002,0.069]],[[0.002,0.069],[0.007,0.029]],[[0.007,0.029],[0.011,0.011]],[[0.011,0.011],[0.015,0.001]],[[0.015,0.001],[0.019,0.0]],[[0.019,0.0],[0.022,0.004]],[[0.022,0.004],[0.027,0.02]],[[0.027,0.02],[0.033,0.056]],[[0.033,0.056],[0.035,0.09]],[[0.035,0.09],[0.036,0.13]],[[0.036,0.13],[0.036,0.478]]],"TH.8":[[[0.935,0.739],[0.982,0.739]],[[0.982,0.739],[0.991,0.756]],[[0.991,0.756],[0.996,0.79]],[[0.996,0.79],[0.999,0.822]],[[0.999,0.822],[1.0,0.855]],[[1.0,0.855],[1.0,0.878]],[[1.0,0.878],[0.999,0.913]],[[0.999,0.913],[0.996,0.952]],[[0.996,0.952],[0.992,0.977]],[[0.992,0.977],[0.987,0.994]],[[0.987,0.994],[0.982,1.0]],[[0.982,1.0],[0.0,1.0]],[[0.0,1.0],[0.0,0.13]],[[0.0,0.13],[0.002,0.075]],[[0.002,0.075],[0.003,0.057]],[[0.003,0.057],[0.006,0.034]],[[0.006,0.034],[0.008,0.021]],[[0.008,0.021],[0.013,0.005]],[[0.013,0.005],[0.016,0.005]],[[0.016,0.005],[0.02,0.0]],[[0.02,0.0],[0.024,0.007]],[[0.024,0.007],[0.027,0.017]],[[0.027,0.017],[0.03,0.032]],[[0.03,0.032],[0.031,0.045]],[[0.031,0.045],[0.033,0.058]],[[0.033,0.058],[0.034,0.081]],[[0.034,0.081],[0.035,0.105]],[[0.035,0.105],[0.036,0.126]],[[0.036,0.126],[0.036,0.478]]],"TH.9":[[[1.0,0.0],[1.0,1.0]],[[1.0,1.0],[0.0,1.0]],[[0.0,1.0],[0.0,0.0]]],"TH.11":[[[1.0,0.13],[1.0,1.0]],[[1.0,1.0],[0.0,1.0]],[[0.0,1.0],[0.0,0.13]],[[0.0,0.13],[0.001,0.094]],[[0.001,0.094],[0.002,0.068]],[[0.002,0.068],[0.004,0.052]],[[0.004,0.052],[0.005,0.04]],[[0.005,0.04],[0.006,0.03]],[[0.006,0.03],[0.009,0.017]],[[0.009,0.017],[0.012,0.008]],[[0.012,0.008],[0.016,0.002]],[[0.016,0.002],[0.019,0.0]],[[0.019,0.0],[0.024,0.008]],[[0.024,0.008],[0.029,0.026]],[[0.029,0.026],[0.031,0.042]],[[0.031,0.042],[0.034,0.071]],[[0.034,0.071],[0.035,0.091]],[[0.035,0.091],[0.036,0.121]],[[0.036,0.121],[0.036,0.151]],[[0.036,0.151],[0.036,0.478]]],"TH.12":[[[0.964,0.478],[0.964,0.13]],[[0.964,0.13],[0.966,0.068]],[[0.966,0.068],[0.97,0.036]],[[0.97,0.036],[0.974,0.013]],[[0.974,0.013],[0.978,0.004]],[[0.978,0.004],[0.982,0.0]],[[0.982,0.0],[0.985,0.002]],[[0.985,0.002],[0.988,0.008]],[[0.988,0.008],[0.991,0.018]],[[0.991,0.018],[0.995,0.041]],[[0.995,0.041],[0.997,0.058]],[[0.997,0.058],[0.998,0.078]],[[0.998,0.078],[0.999,0.091]],[[0.999,0.091],[1.0,0.117]],[[1.0,0.117],[1.0,0.13]],[[1.0,0.13],[1.0,1.0]],[[1.0,1.0],[0.0,1.0]],[[0.0,1.0],[0.0,0.13]],[[0.0,0.13],[0.002,0.074]],[[0.002,0.074],[0.004,0.046]],[[0.004,0.046],[0.007,0.029]],[[0.007,0.029],[0.01,0.013]],[[0.01,0.013],[0.014,0.003]],[[0.014,0.003],[0.016,0.001]],[[0.016,0.001],[0.019,0.001]],[[0.019,0.001],[0.021,0.003]],[[0.021,0.003],[0.024,0.007]],[[0.024,0.007],[0.026,0.013]],[[0.026,0.013],[0.027,0.019]],[[0.027,0.019],[0.029,0.029]],[[0.029,0.029],[0.03,0.038]],[[0.03,0.038],[0.034,0.072]],[[0.034,0.072],[0.035,0.101]],[[0.035,0.101],[0.036,0.121]],[[0.036,0.121],[0.036,0.14]],[[0.036,0.14],[0.036,0.478]]],"TH.13":[[[0.925,0.7],[0.98,0.7]],[[0.98,0.7],[0.988,0.713]],[[0.988,0.713],[0.996,0.756]],[[0.996,0.756],[0.999,0.811]],[[0.999,0.811],[1.0,0.85]],[[1.0,0.85],[0.999,0.903]],[[0.999,0.903],[0.995,0.95]],[[0.995,0.95],[0.989,0.983]],[[0.989,0.983],[0.98,1.0]],[[0.98,1.0],[0.971,1.0]],[[0.971,1.0],[0.0,1.0]],[[0.0,1.0],[0.0,0.0]],[[0.0,0.0],[0.98,0.0]],[[0.98,0.0],[0.986,0.007]],[[0.986,0.007],[0.993,0.034]],[[0.993,0.034],[0.996,0.063]],[[0.996,0.063],[0.999,0.097]],[[0.999,0.097],[1.0,0.127]],[[1.0,0.127],[1.0,0.15]],[[1.0,0.15],[0.999,0.189]],[[0.999,0.189],[0.997,0.226]],[[0.997,0.226],[0.995,0.252]],[[0.995,0.252],[0.991,0.276]],[[0.991,0.276],[0.985,0.295]],[[0.985,0.295],[0.98,0.3]],[[0.98,0.3],[0.971,0.3]],[[0.971,0.3],[0.925,0.3]]],"TH.14":[[[0.948,1.0],[0.948,0.0]],[[0.948,0.0],[0.0,0.0]],[[0.0,0.0],[0.0,0.714]],[[0.0,0.714],[1.0,0.714]]],"TH.15":[[[0.985,0.593],[0.983,0.675],[0.978,0.751],[0.97,0.816],[0.96,0.865],[0.948,0.895],[0.935,0.904]],[[0.958,0.729],[0.0,0.729]],[[0.0,0.0],[0.958,0.0]],[[0.0,0.0],[0.0,0.729]],[[0.958,0.182],[1.0,0.182]],[[0.985,0.182],[0.985,0.593]],[[0.876,0.51],[0.853,0.51]],[[0.853,0.729],[0.847,0.722],[0.842,0.703],[0.838,0.674],[0.836,0.638],[0.836,0.601],[0.838,0.565],[0.842,0.536],[0.847,0.517],[0.853,0.51]],[[0.853,0.729],[0.958,0.729]],[[0.958,0.729],[0.958,0.292]],[[0.923,0.292],[0.924,0.254],[0.927,0.221],[0.932,0.197],[0.938,0.184],[0.943,0.184],[0.949,0.197],[0.954,0.221],[0.957,0.254],[0.958,0.292]],[[0.923,0.292],[0.923,0.437]],[[0.958,0.0],[0.958,0.729]],[[0.836,0.904],[0.935,0.904]],[[0.836,0.729],[0.836,1.0]]],"TH.16":[[[0.938,0.74],[0.888,0.814],[0.826,0.878],[0.753,0.93],[0.672,0.969],[0.586,0.992],[0.496,1.0]],[[0.496,1.0],[0.324,0.97],[0.172,0.883],[0.06,0.75],[0.0,0.587],[0.0,0.413],[0.06,0.25],[0.172,0.117],[0.324,0.03],[0.496,0.0]],[[0.823,0.322],[0.816,0.301],[0.817,0.279],[0.825,0.257],[0.84,0.241],[0.86,0.23],[0.882,0.226],[0.905,0.231],[0.924,0.242],[0.938,0.26]],[[0.496,0.0],[0.586,0.008],[0.672,0.031],[0.753,0.07],[0.826,0.122],[0.888,0.186],[0.938,0.26]],[[0.938,0.74],[0.924,0.758],[0.905,0.769],[0.882,0.774],[0.86,0.77],[0.84,0.759],[0.825,0.743],[0.817,0.721],[0.816,0.699],[0.823,0.678]],[[0.886,0.564],[0.823,0.678]],[[0.823,0.322],[0.886,0.436]],[[0.938,0.26],[0.972,0.336],[0.993,0.417],[1.0,0.5],[0.993,0.583],[0.972,0.664],[0.938,0.74]],[[0.938,0.26],[0.972,0.336],[0.993,0.417],[1.0,0.5],[0.993,0.583],[0.972,0.664],[0.938,0.74]]],"TH.17":[[[0.575,1.0],[1.0,0.0]],[[0.0,0.0],[0.0,1.0]],[[0.0,1.0],[0.575,1.0]]],"TH.18":[[[1.0,0.0],[0.31,0.0]],[[0.31,0.0],[0.0,1.0]]],"TH.19":[[[1.0,0.0],[0.31,0.0]],[[0.026,0.988],[0.02,1.0],[0.014,0.998],[0.008,0.981],[0.003,0.954],[0.001,0.917],[0.0,0.877],[0.001,0.837],[0.005,0.803],[0.01,0.779]],[[0.31,0.0],[0.01,0.779]],[[0.026,0.988],[0.068,0.849]]],"TH.20":[[[0.982,0.0],[0.31,0.0]],[[0.31,0.0],[0.01,0.779]],[[0.026,0.988],[0.02,1.0],[0.014,0.998],[0.008,0.981],[0.003,0.954],[0.001,0.917],[0.0,0.877],[0.001,0.837],[0.005,0.803],[0.01,0.779]],[[0.026,0.988],[0.068,0.849]],[[0.982,0.0],[0.989,0.007],[0.994,0.027],[0.998,0.058],[1.0,0.097],[1.0,0.137],[0.998,0.175],[0.994,0.206],[0.989,0.227],[0.982,0.234]],[[0.935,0.234],[0.982,0.234]]],"TH.21":[[[0.381,1.0],[0.619,0.0]],[[0.619,0.0],[1.0,0.0]],[[0.0,1.0],[0.381,1.0]]],"TH.22":[[[1.0,1.0],[0.862,1.0]],[[0.334,1.0],[0.0,1.0]],[[0.0,1.0],[0.0,0.252]],[[0.491,0.0],[0.334,1.0]],[[0.862,1.0],[0.705,0.0]],[[0.705,0.0],[0.491,0.0]]],"TH.23":[[[0.381,1.0],[0.619,0.0]],[[0.018,1.0],[0.381,1.0]],[[0.018,1.0],[0.011,0.991],[0.006,0.965],[0.002,0.925],[0.0,0.876],[0.0,0.824],[0.002,0.775],[0.006,0.735],[0.011,0.709],[0.018,0.7]],[[0.065,0.7],[0.018,0.7]],[[0.619,0.0],[0.982,0.0]],[[0.982,0.3],[0.935,0.3]],[[0.982,0.0],[0.989,0.009],[0.994,0.035],[0.998,0.075],[1.0,0.124],[1.0,0.176],[0.998,0.225],[0.994,0.265],[0.989,0.291],[0.982,0.3]]],"TH.24":[[[0.0,0.089],[0.0,0.578]],[[1.0,0.0],[1.0,0.49]],[[0.0,0.578],[0.5,1.0]],[[1.0,0.49],[0.5,1.0]]],"TH.25":[[[0.619,0.0],[1.0,0.0]],[[0.0,1.0],[0.381,1.0]],[[0.0,0.0],[0.0,1.0]],[[0.381,1.0],[0.619,0.0]]],"TH.26":[[[0.619,0.129],[0.982,0.129]],[[0.0,1.0],[0.381,1.0]],[[0.036,0.477],[0.036,0.129]],[[0.0,0.129],[0.0,1.0]],[[0.0,0.129],[0.001,0.084],[0.004,0.045],[0.009,0.016],[0.015,0.0],[0.021,0.0],[0.027,0.016],[0.032,0.045],[0.035,0.084],[0.036,0.129]],[[0.381,1.0],[0.619,0.129]],[[0.982,0.129],[0.989,0.137],[0.994,0.159],[0.998,0.194],[1.0,0.237],[1.0,0.282],[0.998,0.325],[0.994,0.36],[0.989,0.382],[0.982,0.39]],[[0.982,0.39],[0.935,0.39]]],"TH.27":[[[0.929,0.869],[0.969,0.981]],[[0.996,0.819],[0.714,0.0]],[[0.268,0.0],[0.01,0.585]],[[0.714,0.0],[0.268,0.0]],[[0.026,0.77],[0.071,0.659]],[[0.026,0.77],[0.02,0.781],[0.014,0.779],[0.008,0.765],[0.004,0.74],[0.001,0.708],[0.0,0.672],[0.001,0.637],[0.005,0.607],[0.01,0.585]],[[0.996,0.819],[0.999,0.854],[1.0,0.894],[0.998,0.932],[0.995,0.965],[0.989,0.989],[0.983,1.0],[0.976,0.997],[0.969,0.981]]],"TH.28":[[[1.0,1.0],[0.791,1.0]],[[0.791,1.0],[0.634,0.0]],[[0.372,0.0],[0.215,1.0]],[[0.634,0.0],[0.372,0.0]],[[0.215,1.0],[0.0,1.0]]],"TH.29":[[[0.987,0.873],[0.5,0.0]],[[0.5,0.0],[0.013,0.873]],[[0.077,0.978],[0.064,0.993],[0.049,1.0],[0.034,0.998],[0.019,0.987],[0.008,0.969],[0.001,0.945],[0.0,0.919],[0.004,0.894],[0.013,0.873]],[[0.077,0.978],[0.149,0.857]],[[0.851,0.857],[0.923,0.978]],[[0.987,0.873],[0.996,0.894],[1.0,0.919],[0.999,0.945],[0.992,0.969],[0.981,0.987],[0.966,0.998],[0.951,1.0],[0.936,0.993],[0.923,0.978]]],"TH.30":[[[0.953,0.0],[0.953,1.0]],[[0.306,0.09],[0.612,0.5]],[[0.0,0.5],[0.306,0.09]],[[0.768,0.09],[1.0,0.09]],[[0.982,0.035],[0.924,0.146]],[[0.768,0.91],[1.0,0.91]],[[0.327,0.773],[0.336,0.79],[0.341,0.812],[0.341,0.835],[0.338,0.858],[0.331,0.877],[0.32,0.89],[0.308,0.895],[0.296,0.892],[0.285,0.882]],[[0.327,0.882],[0.316,0.892],[0.304,0.895],[0.292,0.89],[0.282,0.877],[0.275,0.858],[0.271,0.835],[0.272,0.812],[0.277,0.79],[0.285,0.773]],[[0.252,0.665],[0.327,0.773]],[[0.285,0.882],[0.0,0.5]],[[0.285,0.773],[0.36,0.665]],[[0.612,0.5],[0.327,0.882]],[[0.982,0.854],[0.924,0.965]]],"TH.31":[[[0.958,0.879],[0.973,0.882],[0.986,0.893],[0.995,0.909],[1.0,0.929],[1.0,0.95],[0.995,0.97],[0.986,0.986],[0.973,0.996],[0.958,1.0]],[[0.0,1.0],[0.0,0.564]],[[0.0,0.564],[0.711,0.007]],[[0.711,0.007],[0.725,0.0],[0.74,0.001],[0.753,0.008],[0.764,0.022],[0.771,0.041],[0.773,0.061],[0.771,0.082],[0.763,0.1],[0.751,0.113]],[[0.751,0.113],[0.653,0.191]],[[0.846,0.879],[0.958,0.879]],[[0.958,1.0],[0.0,1.0]]],"TH.32":[[[0.0,0.564],[0.742,0.007]],[[0.784,0.113],[0.681,0.191]],[[0.742,0.007],[0.756,0.0],[0.772,0.001],[0.786,0.008],[0.797,0.022],[0.805,0.041],[0.807,0.061],[0.804,0.082],[0.796,0.1],[0.784,0.113]],[[1.0,1.0],[0.0,1.0]],[[0.0,1.0],[0.0,0.564]],[[0.912,0.757],[0.912,0.596]],[[0.912,0.596],[0.915,0.575],[0.922,0.557],[0.934,0.543],[0.948,0.536],[0.964,0.536],[0.978,0.543],[0.99,0.557],[0.997,0.575],[1.0,0.596]],[[1.0,0.596],[1.0,1.0]]],"TH.33":[[[1.0,0.646],[1.0,0.955]],[[0.298,0.354],[1.0,0.354]],[[0.298,0.646],[1.0,0.646]],[[0.298,0.646],[0.269,0.628],[0.245,0.594],[0.229,0.55],[0.224,0.5],[0.229,0.45],[0.245,0.406],[0.269,0.372],[0.298,0.354]],[[0.224,0.5],[0.153,0.547]],[[0.224,0.5],[0.153,0.453]],[[0.224,0.5],[0.0,0.5]],[[0.942,0.045],[0.942,0.167]],[[1.0,0.354],[1.0,0.045]],[[0.942,0.045],[0.944,0.029],[0.949,0.016],[0.957,0.005],[0.966,0.0],[0.976,0.0],[0.986,0.005],[0.993,0.016],[0.998,0.029],[1.0,0.045]],[[0.942,0.955],[0.942,0.833]],[[1.0,0.955],[0.998,0.971],[0.993,0.984],[0.986,0.995],[0.976,1.0],[0.966,1.0],[0.957,0.995],[0.949,0.984],[0.944,0.971],[0.942,0.955]]],"TH.34":[[[0.417,0.867],[1.0,0.867]],[[0.0,1.0],[0.583,1.0]],[[0.0,0.333],[0.0,1.0]],[[0.583,1.0],[0.583,0.0]],[[0.583,0.0],[0.417,0.0]],[[0.417,0.0],[0.417,0.867]],[[1.0,0.867],[1.0,0.2]]],"TH.35":[[[0.417,0.0],[0.982,0.0]],[[0.018,0.167],[0.583,0.167]],[[0.065,0.417],[0.018,0.417]],[[0.018,0.417],[0.011,0.409],[0.006,0.387],[0.002,0.354],[0.0,0.313],[0.0,0.27],[0.002,0.229],[0.006,0.196],[0.011,0.174],[0.018,0.167]],[[0.583,0.167],[0.583,1.0]],[[0.583,1.0],[0.417,1.0]],[[0.417,1.0],[0.417,0.0]],[[0.982,0.25],[0.935,0.25]],[[0.982,0.0],[0.989,0.008],[0.994,0.029],[0.998,0.062],[1.0,0.103],[1.0,0.147],[0.998,0.188],[0.994,0.221],[0.989,0.242],[0.982,0.25]]],"TH.36":[[[0.15,0.068],[0.0,0.068]],[[0.579,0.068],[0.0,0.068]],[[0.0,0.068],[0.059,0.246]],[[0.0,0.068],[0.288,0.932]],[[0.957,0.0],[0.957,1.0]],[[0.288,0.932],[0.579,0.068]],[[0.787,0.068],[1.0,0.068]],[[0.059,0.246],[0.071,0.186]],[[0.15,0.068],[0.122,0.117]],[[0.984,0.026],[0.931,0.11]],[[0.787,0.932],[1.0,0.932]],[[0.984,0.89],[0.931,0.974]]],"TH.37":[[[0.0,1.0],[0.51,1.0]],[[0.0,0.51],[0.0,1.0]],[[1.0,0.0],[1.0,0.49]],[[1.0,0.49],[0.51,1.0]]],"TH.38":[[[0.311,0.316],[0.0,0.0]],[[0.689,0.031],[0.689,0.716]],[[1.0,0.347],[0.689,0.031]],[[0.311,0.316],[0.311,1.0]],[[0.689,0.716],[0.311,1.0]]],"TH.39":[[[0.762,0.0],[0.238,0.0]],[[0.0,1.0],[0.238,0.0]],[[1.0,1.0],[0.762,0.0]]],"TH.40":[[[0.0,0.5],[1.0,0.5]],[[0.0,0.5],[0.0,0.0]],[[1.0,1.0],[1.0,0.5]]],"TH.41":[[[1.0,0.661],[1.0,1.0]],[[0.298,0.661],[1.0,0.661]],[[0.298,0.339],[1.0,0.339]],[[0.224,0.5],[0.0,0.5]],[[0.224,0.5],[0.153,0.449]],[[0.224,0.5],[0.153,0.551]],[[0.298,0.661],[0.269,0.64],[0.245,0.603],[0.229,0.555],[0.224,0.5],[0.229,0.445],[0.245,0.397],[0.269,0.36],[0.298,0.339]],[[1.0,0.339],[1.0,0.0]]],"TH.42":[[[0.763,0.0],[0.687,0.541],[0.597,0.883],[0.5,1.0],[0.403,0.883],[0.313,0.541],[0.237,0.0]],[[0.0,0.0],[0.237,0.0]],[[1.0,0.0],[0.763,0.0]]],"TH.43":[[[0.763,0.51],[0.683,0.777],[0.594,0.944],[0.5,1.0],[0.406,0.944],[0.317,0.777],[0.237,0.51]],[[0.0,0.51],[0.237,0.51]],[[0.0,0.51],[0.0,0.0]],[[1.0,0.51],[1.0,0.0]],[[1.0,0.51],[0.763,0.51]]],"TH.44":[[[0.0,0.814],[0.0,0.95]],[[0.051,0.95],[0.051,0.05]],[[1.0,0.391],[0.0,0.391]],[[0.0,0.391],[0.0,0.05]],[[0.0,0.05],[0.002,0.033],[0.006,0.017],[0.013,0.006],[0.021,0.0],[0.03,0.0],[0.038,0.006],[0.045,0.017],[0.049,0.033],[0.051,0.05]],[[1.0,0.052],[1.0,0.391]],[[0.051,0.95],[0.049,0.967],[0.045,0.983],[0.038,0.994],[0.03,1.0],[0.021,1.0],[0.013,0.994],[0.006,0.983],[0.002,0.967],[0.0,0.95]]],"TH.45":[[[0.0,1.0],[0.329,1.0]],[[1.0,0.359],[0.127,0.359]],[[0.127,0.0],[0.329,0.0]],[[0.127,0.359],[0.127,0.0]],[[0.329,1.0],[0.329,0.0]],[[1.0,0.002],[1.0,0.359]]],"TH.46":[[[0.329,1.0],[0.329,0.0]],[[0.0,1.0],[0.0,0.641]],[[0.127,0.0],[0.329,0.0]],[[1.0,0.359],[0.127,0.359]],[[0.127,0.359],[0.127,0.0]],[[1.0,0.002],[1.0,0.359]],[[0.0,1.0],[0.329,1.0]]],"TH.47":[[[0.0,0.592],[0.522,0.592]],[[0.0,0.0],[0.0,0.592]],[[0.522,0.592],[1.0,1.0]]],"TH.48":[[[0.0,0.571],[0.389,0.0]],[[0.0,0.571],[0.0,1.0]],[[0.389,0.0],[1.0,0.0]]],"TH.49":[[[0.0,0.571],[0.382,0.0]],[[0.983,0.0],[0.989,0.006],[0.994,0.025],[0.998,0.054],[1.0,0.089],[1.0,0.126],[0.998,0.161],[0.994,0.189],[0.989,0.208],[0.983,0.214]],[[0.382,0.0],[0.983,0.0]],[[0.983,0.214],[0.936,0.214]],[[0.0,0.571],[0.0,1.0]]],"TH.50":[[[0.304,0.395],[0.62,0.0]],[[0.304,0.395],[0.304,1.0]],[[0.62,0.0],[1.0,0.0]],[[0.0,1.0],[0.304,1.0]]],"TH.51":[[[0.0,1.0],[0.304,1.0]],[[0.304,0.403],[0.304,1.0]],[[0.982,0.211],[0.935,0.211]],[[0.304,0.403],[0.62,0.014]],[[0.982,0.0],[0.989,0.006],[0.994,0.025],[0.998,0.053],[1.0,0.087],[1.0,0.124],[0.998,0.158],[0.994,0.187],[0.989,0.205],[0.982,0.211]],[[0.62,0.014],[0.982,0.0]]],"TH.52":[[[0.018,0.789],[0.065,0.789]],[[0.018,1.0],[0.011,0.994],[0.006,0.975],[0.002,0.947],[0.0,0.913],[0.0,0.876],[0.002,0.842],[0.006,0.813],[0.011,0.795],[0.018,0.789]],[[0.982,0.211],[0.935,0.211]],[[0.304,0.403],[0.62,0.014]],[[0.304,0.403],[0.304,1.0]],[[0.982,0.0],[0.989,0.006],[0.994,0.025],[0.998,0.053],[1.0,0.087],[1.0,0.124],[0.998,0.158],[0.994,0.187],[0.989,0.205],[0.982,0.211]],[[0.62,0.014],[0.982,0.0]],[[0.304,1.0],[0.018,1.0]]],"TH.53":[[[0.0,1.0],[0.237,1.0]],[[0.0,0.0],[1.0,0.0]],[[0.0,0.0],[0.0,1.0]]],"TH.54":[[[0.0,1.0],[0.238,1.0]],[[0.0,0.0],[0.982,0.0]],[[0.0,0.0],[0.0,1.0]],[[0.982,0.25],[0.935,0.25]],[[0.982,0.0],[0.989,0.008],[0.994,0.029],[0.998,0.063],[1.0,0.103],[1.0,0.147],[0.998,0.188],[0.994,0.221],[0.989,0.242],[0.982,0.25]]],"TH.55":[[[0.0,1.0],[0.432,1.0]],[[0.432,0.25],[1.0,0.0]],[[0.432,0.25],[0.432,1.0]]],"TH.56":[[[0.018,0.8],[0.432,0.8]],[[0.018,1.0],[0.011,0.994],[0.006,0.977],[0.002,0.95],[0.0,0.917],[0.0,0.883],[0.002,0.85],[0.006,0.823],[0.011,0.806],[0.018,0.8]],[[0.432,0.2],[1.0,0.0]],[[0.432,0.2],[0.432,0.8]],[[0.018,1.0],[0.065,1.0]]],"TH.57":[[[0.0,1.0],[0.432,1.0]],[[0.983,0.25],[0.936,0.27]],[[0.981,0.0],[0.987,0.005],[0.993,0.024],[0.997,0.056],[1.0,0.095],[1.0,0.139],[0.998,0.18],[0.995,0.215],[0.989,0.239],[0.983,0.25]],[[0.432,0.25],[0.981,0.0]],[[0.432,0.25],[0.432,1.0]]],"TH.58":[[[0.018,0.8],[0.432,0.8]],[[0.018,1.0],[0.011,0.994],[0.006,0.977],[0.002,0.95],[0.0,0.917],[0.0,0.883],[0.002,0.85],[0.006,0.823],[0.011,0.806],[0.018,0.8]],[[0.432,0.2],[0.432,0.8]],[[0.983,0.2],[0.936,0.216]],[[0.432,0.2],[0.981,0.0]],[[0.981,0.0],[0.987,0.004],[0.993,0.019],[0.997,0.044],[1.0,0.076],[1.0,0.111],[0.998,0.144],[0.995,0.172],[0.989,0.191],[0.983,0.2]],[[0.018,1.0],[0.065,1.0]]],"TH.59":[[[0.0,1.0],[0.717,1.0]],[[0.717,1.0],[1.0,0.0]]],"TH.60":[[[0.0,1.0],[0.717,0.0]],[[0.717,0.0],[1.0,0.0]]],"TH.61":[[[0.0,0.0],[1.0,0.424]],[[1.0,0.424],[1.0,1.0]]],"TH.62":[[[0.0,0.783],[0.488,0.783]],[[0.488,0.783],[1.0,0.0]],[[1.0,0.0],[1.0,1.0]]],"TH.63":[[[0.0,0.0],[1.0,0.424]],[[0.0,0.0],[0.0,0.576]],[[1.0,0.424],[1.0,1.0]]],"TH.64":[[[0.0,0.284],[0.484,0.284]],[[0.484,0.284],[0.989,1.0]],[[1.0,0.0],[0.989,1.0]]],"TH.65":[[[1.0,0.331],[1.0,1.0]],[[0.429,0.331],[0.429,1.0]],[[0.429,1.0],[1.0,1.0]],[[0.0,0.0],[0.429,0.331]]],"TH.66":[[[0.02,0.0],[0.432,0.331]],[[0.016,0.247],[0.01,0.235],[0.005,0.209],[0.001,0.173],[0.0,0.131],[0.001,0.088],[0.003,0.05],[0.008,0.02],[0.014,0.003],[0.02,0.0]],[[0.016,0.247],[0.063,0.284]],[[0.432,1.0],[1.0,1.0]],[[0.432,0.331],[0.432,1.0]],[[1.0,0.331],[1.0,1.0]]],"TH.67":[[[1.0,0.0],[0.917,1.0],[0.833,0.0],[0.75,1.0],[0.667,0.0],[0.583,1.0],[0.5,0.0],[0.417,1.0],[0.333,0.0],[0.25,1.0],[0.167,0.0],[0.083,1.0],[0.0,0.0]]],"TH.70":[[[0.125,1.0],[0.875,1.0]],[[0.125,0.0],[0.125,1.0]],[[0.875,1.0],[0.875,0.0]],[[1.0,0.0],[0.875,0.0]],[[0.125,0.0],[0.0,0.0]]]}''')
+
+# Thư viện 59 hình dạng DCE chuẩn (TK1 .. TK44 và biến thể) trích xuất từ Form 5.dwg
+DCE_TK_SHAPES_LIB = _json_kata.loads(r'''{"TK1":[[[0.0,0.5],[1.0,0.5]]],"TK1R1":[[[0.0,0.0],[0.443,0.0],[0.557,1.0],[1.0,1.0]]],"TK2":[[[0.0,0.0],[0.0,1.0],[1.0,1.0]]],"TK2R1":[[[0.0,0.0],[0.0,1.0],[0.435,1.0],[0.565,0.889],[1.0,0.889]]],"TK3":[[[1.0,0.0],[1.0,1.0],[0.0,1.0]]],"TK3R1":[[[0.0,1.0],[0.437,1.0],[0.563,0.889],[1.0,0.889],[1.0,0.0]]],"TK4":[[[0.0,0.0],[0.0,1.0],[1.0,1.0],[1.0,0.0]]],"TK4DV":[[[1.0,0.0],[0.0,0.0],[0.0,1.0],[0.5,1.0]]],"TK4R1":[[[0.0,0.307],[0.0,1.0],[0.386,1.0],[0.568,0.616],[1.0,0.616],[1.0,0.0]]],"TK5":[[[0.0,1.0],[0.0,0.0],[1.0,0.0]]],"TK5R1":[[[0.0,1.0],[0.0,0.0],[0.438,0.0],[0.562,0.111],[1.0,0.111]]],"TK6":[[[0.0,0.0],[1.0,0.0]],[[1.0,1.0],[1.0,0.0]]],"TK6R1":[[[0.0,0.0],[0.44,0.0],[0.56,0.111],[1.0,0.111],[1.0,1.0]]],"TK7":[[[0.0,1.0],[0.0,0.0],[1.0,0.0],[1.0,1.0]]],"TK7R1":[[[0.0,0.693],[0.0,0.0],[0.386,0.0],[0.568,0.384],[1.0,0.384],[1.0,1.0]]],"TK8":[[[0.093,1.0],[0.0,1.0],[0.0,0.0],[1.0,0.0],[1.0,1.0],[0.907,1.0]]],"TK8A":[[[0.032,1.0],[0.02,0.984],[0.009,0.94],[0.002,0.874],[0.0,0.795],[0.002,0.717],[0.009,0.651]],[[0.032,1.0],[1.0,1.0]],[[1.0,0.0],[1.0,1.0]],[[0.009,0.651],[0.066,0.29]]],"TK8B":[[[0.031,1.0],[0.019,0.978],[0.009,0.916],[0.002,0.822],[0.0,0.712],[0.002,0.602],[0.009,0.508]],[[0.031,1.0],[0.969,1.0]],[[0.009,0.508],[0.064,0.0]],[[0.991,0.508],[0.998,0.602],[1.0,0.712],[0.998,0.822],[0.991,0.916],[0.981,0.978],[0.969,1.0]],[[0.991,0.508],[0.936,0.0]]],"TK9":[[[0.09,0.0],[0.09,1.0],[1.0,1.0],[1.0,0.276],[0.0,0.276]]],"TK10":[[[1.0,1.0],[0.83,1.0],[0.656,0.0],[0.344,0.0],[0.17,1.0],[0.0,1.0]]],"TK11":[[[1.0,0.0],[0.546,0.0],[0.299,1.0],[0.0,1.0]]],"TK11A":[[[1.0,0.0],[0.684,1.0]],[[0.684,1.0],[0.0,1.0]]],"TK12":[[[1.0,0.0],[0.538,1.0],[0.0,1.0],[0.0,0.018]]],"TK12B":[[[1.0,1.0],[0.614,0.434]],[[0.614,0.434],[0.0,0.434]],[[0.0,0.434],[0.0,0.0]]],"TK13":[[[0.107,1.0],[0.0,1.0],[0.0,0.5],[1.0,0.5],[1.0,0.0],[0.893,0.0]]],"TK14":[[[1.0,0.0],[1.0,0.462],[0.508,1.0],[0.0,1.0],[0.0,0.135]]],"TK15":[[[1.0,0.0],[0.739,0.0],[0.369,1.0],[0.0,1.0],[0.0,0.018]]],"TK15A":[[[1.0,1.0],[0.739,1.0]],[[0.739,1.0],[0.369,0.386]],[[0.369,0.386],[0.0,0.386]],[[0.0,0.386],[0.0,0.0]]],"TK16":[[[1.0,1.0],[0.83,1.0],[0.656,0.0],[0.344,0.0],[0.17,1.0],[0.0,1.0],[0.0,0.0]]],"TK17":[[[1.0,1.0],[1.0,0.5],[0.0,0.5],[0.0,0.0]]],"TK18":[[[0.0,0.0],[0.0,0.667],[0.5,1.0],[1.0,0.667],[1.0,0.0]]],"TK19":[[[1.0,1.0],[0.771,0.0],[0.229,0.0],[0.0,1.0]]],"TK20":[[[0.958,0.88],[0.958,1.0],[1.0,1.0],[1.0,0.74],[0.0,0.74],[0.0,0.26],[1.0,0.26],[1.0,0.0],[0.958,0.0],[0.958,0.12]]],"TK21":[[[1.0,1.0],[1.0,0.725],[0.0,0.725],[0.0,0.275],[1.0,0.275],[1.0,0.0]]],"TK22":[[[1.0,0.0],[1.0,1.0],[0.844,1.0],[0.639,0.0],[0.361,0.0],[0.201,1.0],[0.0,1.0],[0.0,0.0]]],"TK23":[[[1.0,0.5],[0.976,0.655],[0.905,0.794],[0.794,0.905],[0.655,0.976],[0.5,1.0],[0.345,0.976],[0.206,0.905],[0.095,0.794],[0.024,0.655],[0.0,0.5],[0.024,0.345],[0.095,0.206],[0.206,0.095],[0.345,0.024],[0.5,0.0],[0.655,0.024],[0.794,0.095],[0.905,0.206],[0.976,0.345],[1.0,0.5]],[[0.143,0.546],[0.155,0.629],[0.022,0.648]],[[0.022,0.352],[0.155,0.371],[0.143,0.454]]],"TK24":[[[0.34,0.0],[0.34,1.0],[1.0,1.0],[1.0,0.4],[0.0,0.4]]],"TK25":[[[0.0,0.0],[0.0,1.0],[1.0,1.0],[1.0,0.0],[0.0,0.0]],[[0.175,0.0],[0.146,0.101]],[[0.029,0.507],[0.0,0.609]]],"TK26":[[[0.886,0.395],[0.974,0.395],[1.0,0.198],[1.0,0.198],[0.974,0.0],[0.516,0.0],[0.021,0.611],[0.0,0.842],[0.0,0.842],[0.03,1.0],[0.117,0.892]]],"TK27":[[[1.0,0.0],[0.464,0.0],[0.019,0.611],[0.0,0.842],[0.0,0.842],[0.027,1.0],[0.105,0.892]]],"TK27A":[[[0.111,0.591],[0.031,0.591]],[[0.031,1.0],[0.017,0.98],[0.006,0.923],[0.0,0.841],[0.0,0.75],[0.006,0.668],[0.017,0.611],[0.031,0.591]],[[0.031,1.0],[1.0,1.0]],[[1.0,0.0],[1.0,1.0]]],"TK27B":[[[0.111,0.0],[0.031,0.0]],[[0.031,0.351],[0.017,0.333],[0.006,0.285],[0.0,0.214],[0.0,0.136],[0.006,0.066],[0.017,0.017],[0.031,0.0]],[[0.031,0.351],[1.0,0.351]],[[1.0,1.0],[1.0,0.351]]],"TK28":[[[0.912,0.375],[0.978,0.375],[1.0,0.188],[1.0,0.188],[0.978,0.0],[0.628,0.0],[0.364,1.0],[0.022,1.0],[0.0,0.812],[0.0,0.812],[0.022,0.625],[0.086,0.625]]],"TK29":[[[1.0,1.0],[0.0,1.0],[0.0,0.135],[0.025,0.0],[0.05,0.135],[0.05,0.418]]],"TK30":[[[0.904,0.705],[0.975,0.705],[1.0,0.853],[1.0,0.853],[0.975,1.0],[0.0,1.0],[0.0,0.066],[0.003,0.0],[0.05,0.066],[0.05,0.374]]],"TK31":[[[0.924,0.411],[0.977,0.411],[1.0,0.282],[1.0,0.282],[0.977,0.152],[0.692,0.152],[0.402,1.0],[0.0,1.0],[0.0,0.129],[0.023,0.0],[0.023,0.0],[0.045,0.129],[0.045,0.431]]],"TK32":[[[0.904,0.84],[0.968,1.0],[1.0,0.911],[1.0,0.911],[0.986,0.706],[0.704,0.0],[0.296,0.0],[0.014,0.706],[0.0,0.911],[0.0,0.911],[0.032,1.0],[0.096,0.84]]],"TK33":[[[0.901,0.905],[0.971,1.0],[1.0,0.881],[1.0,0.881],[0.981,0.697],[0.511,0.0],[0.019,0.697],[0.0,0.881],[0.0,0.881],[0.029,1.0],[0.099,0.905]]],"TK34":[[[0.888,0.753],[0.972,0.753],[1.0,0.877],[1.0,0.877],[0.972,1.0],[0.0,1.0],[0.0,0.424],[0.621,0.0],[0.655,0.086],[0.655,0.086],[0.635,0.238],[0.553,0.294]]],"TK35":[[[0.949,0.424],[0.949,0.137],[0.975,0.013],[0.975,0.013],[1.0,0.137],[1.0,1.0],[0.0,1.0],[0.0,0.424],[0.49,0.0],[0.521,0.086],[0.521,0.086],[0.503,0.238],[0.428,0.294]]],"TK36":[[[0.045,0.556],[0.045,0.167],[0.023,0.0],[0.023,0.0],[0.0,0.167],[0.0,1.0],[1.0,1.0],[1.0,0.167],[0.977,0.0],[0.977,0.0],[0.955,0.167],[0.955,0.556]]],"TK37":[[[0.046,0.556],[0.046,0.167],[0.023,0.0],[0.023,0.0],[0.0,0.167],[0.0,1.0],[1.0,1.0],[1.0,0.0]]],"TK38":[[[0.894,0.7],[0.973,0.7],[1.0,0.85],[1.0,0.85],[0.973,1.0],[0.0,1.0],[0.0,0.0],[0.699,0.0],[0.726,0.15],[0.726,0.15],[0.699,0.3],[0.62,0.3]]],"TK39":[[[1.0,0.364],[1.0,1.0],[0.357,1.0],[0.357,0.0],[0.615,0.0],[0.615,0.818],[0.0,0.818],[0.0,0.158]]],"TK40":[[[0.913,0.3],[0.978,0.3],[1.0,0.15],[1.0,0.15],[0.978,0.0],[0.332,0.0],[0.332,1.0],[0.592,1.0],[0.592,0.1],[0.022,0.1],[0.0,0.25],[0.0,0.25],[0.022,0.4],[0.08,0.4]]],"TK41":[[[1.0,0.654],[0.639,0.275],[0.639,0.755],[0.361,1.0],[0.361,0.379],[0.0,0.0]]],"TK42":[[[0.028,0.986],[0.008,0.794],[0.0,0.572],[0.006,0.352],[0.025,0.167],[0.054,0.043],[0.089,0.0],[0.125,0.043],[0.156,0.167],[0.178,0.352],[0.188,0.572],[0.184,0.794],[0.166,0.986]],[[0.166,0.986],[0.144,0.986]],[[0.142,0.972],[0.126,0.776],[0.123,0.553],[0.134,0.335],[0.156,0.154],[0.188,0.036],[0.224,0.0],[0.259,0.051],[0.287,0.18],[0.305,0.369],[0.31,0.591],[0.302,0.812],[0.28,1.0]],[[0.282,0.986],[0.26,0.986]],[[0.05,0.986],[0.028,0.986]],[[0.26,0.986],[0.24,0.794],[0.232,0.572],[0.238,0.352],[0.257,0.167],[0.286,0.043],[0.321,0.0],[0.357,0.043],[0.388,0.167],[0.41,0.352],[0.42,0.572],[0.416,0.794],[0.398,0.986]],[[0.398,0.986],[0.376,0.986]],[[0.376,0.986],[0.356,0.794],[0.348,0.572],[0.354,0.352],[0.373,0.167],[0.402,0.043],[0.437,0.0],[0.473,0.043],[0.504,0.167],[0.526,0.352],[0.536,0.572],[0.532,0.794],[0.514,0.986]],[[0.514,0.986],[0.492,0.986]],[[0.492,0.986],[0.472,0.794],[0.464,0.572],[0.47,0.352],[0.489,0.167],[0.518,0.043],[0.553,0.0],[0.589,0.043],[0.62,0.167],[0.642,0.352],[0.652,0.572],[0.648,0.794],[0.63,0.986]],[[0.63,0.986],[0.608,0.986]],[[0.608,0.986],[0.588,0.794],[0.58,0.572],[0.586,0.352],[0.605,0.167],[0.634,0.043],[0.669,0.0],[0.705,0.043],[0.736,0.167],[0.758,0.352],[0.768,0.572],[0.764,0.794],[0.746,0.986]],[[0.746,0.986],[0.724,0.986]],[[0.724,0.986],[0.704,0.794],[0.696,0.572],[0.702,0.352],[0.721,0.167],[0.75,0.043],[0.785,0.0],[0.821,0.043],[0.852,0.167],[0.874,0.352],[0.884,0.572],[0.88,0.794],[0.862,0.986]],[[0.862,0.986],[0.84,0.986]],[[0.84,0.986],[0.82,0.794],[0.812,0.572],[0.818,0.352],[0.837,0.167],[0.866,0.043],[0.901,0.0],[0.937,0.043],[0.968,0.167],[0.99,0.352],[1.0,0.572],[0.996,0.794],[0.979,0.986]],[[0.979,0.986],[0.956,0.986]]],"TK43":[[[0.896,0.375],[0.978,0.375],[1.0,0.188],[1.0,0.188],[0.978,0.0],[0.478,0.0],[0.478,1.0],[0.022,1.0],[0.0,0.812],[0.0,0.812],[0.022,0.625],[0.104,0.625]]],"TK44":[[[0.898,0.461],[0.978,0.461],[1.0,0.299],[1.0,0.299],[0.978,0.138],[0.469,0.138],[0.469,1.0],[0.0,1.0],[0.0,0.162],[0.022,0.0],[0.044,0.162],[0.044,0.539]]]}''')
 
 # ==============================================================================
 # 2. VẼ HÌNH DẠNG CỐT THÉP 1:1 KHÔNG CHỮ (IN-MEMORY PNG QUA io.BytesIO)
@@ -1671,6 +2100,11 @@ def render_shape_bytes(stype: str, custom_pts=None) -> io.BytesIO:
             xs_k = [6.0 + p[0] * 128.0 for p in stroke]
             ys_k = [3.5 + p[1] * 19.0 for p in stroke]
             ax.plot(xs_k, ys_k, **kw)
+    elif stype in DCE_TK_SHAPES_LIB:
+        for stroke in DCE_TK_SHAPES_LIB[stype]:
+            xs_d = [6.0 + p[0] * 128.0 for p in stroke]
+            ys_d = [3.5 + p[1] * 19.0 for p in stroke]
+            ax.plot(xs_d, ys_d, **kw)
     elif custom_pts and len(custom_pts) >= 2:
         xs_c = [6.0 + p[0] * 128.0 for p in custom_pts]
         ys_c = [3.5 + p[1] * 19.0 for p in custom_pts]
@@ -1763,7 +2197,12 @@ SHAPE_CHOICES = [
     "straight", "l_left_up", "l_right_up", "l_left_down", "l_right_down",
     "u_up", "u_down", "c_tie", "crank", "crank_both",
     "hook_135_90", "crank_hook", "u_crank_u", "stirrup",
-] + sorted(KATA_SHAPES_LIB.keys()) + sorted(KCS_TH_SHAPES_LIB.keys(), key=lambda s: int(re.search(r"\d+", s).group(0)))
+] + sorted(KATA_SHAPES_LIB.keys()) + sorted(
+    KCS_TH_SHAPES_LIB.keys(), key=lambda s: int(re.search(r"\d+", s).group(0))
+) + sorted(
+    DCE_TK_SHAPES_LIB.keys(),
+    key=lambda s: (int(re.search(r"\d+", s).group(0)), s) if re.search(r"\d+", s) else (9999, s),
+)
 
 
 def split_oversize_rebar(L_mm: int, dia_mm: int, stock_mm: int = 11700, splice_mode: str = "lap_40d"):
@@ -5299,6 +5738,16 @@ def draw_rebar_shape_on_canvas(canvas, stype: str, dims: dict, custom_pts=None):
         lbl = " + ".join(f"{k}={v}" for k, v in dims.items())
         if lbl:
             canvas.create_text((x0 + x1) // 2, y_top - 4, text=lbl, **txt_kw)
+    elif stype in DCE_TK_SHAPES_LIB:
+        for stroke in DCE_TK_SHAPES_LIB[stype]:
+            flat = []
+            for px, py in stroke:
+                flat.extend([x0 + px * (x1 - x0), y_bot - py * (y_bot - y_top)])
+            if len(flat) >= 4:
+                canvas.create_line(*flat, **kw)
+        lbl = " + ".join(f"{k}={v}" for k, v in dims.items())
+        if lbl:
+            canvas.create_text((x0 + x1) // 2, y_top - 4, text=lbl, **txt_kw)
     elif custom_pts and len(custom_pts) >= 2:
         flat = []
         for px, py in custom_pts:
@@ -6745,7 +7194,7 @@ class CostConcreteDialog(QDialog):
 class RebarApp(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f"App Thống Kê Cốt Thép CAD PRO v{APP_VERSION} — PySide6 + Auto-Update GitHub + 83 KATA & 65 KCS")
+        self.setWindowTitle(f"App Thống Kê Cốt Thép CAD PRO v{APP_VERSION} — PySide6 + Auto-Update GitHub + 207 Hình KATA/KCS/DCE")
         self.resize(1340, 840)
         self.setMinimumSize(1080, 700)
         self.setAcceptDrops(True)
