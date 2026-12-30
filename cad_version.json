@@ -1,6 +1,6 @@
 {
-  "version": "1.2.0",
+  "version": "1.2.1",
   "released_at": "2026-12-30",
-  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v1.2.0/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
-  "changelog": "v1.2.0: Giao dien dong bo AutoCAD 2027, Zoom danh dau da diem thanh gop, Xuat/Nap Excel Link Zoom, Group phan cap Excel [1][2][3], Khoa ban quyen & Tu dong cap nhat GitHub."
+  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v1.2.1/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
+  "changelog": "v1.2.1: Bat che do tu dong tai & cai ngam ban cap nhat moi tu GitHub ngay khi mo bang TKT PRO (giu nguyen Key ban quyen)."
 }
