@@ -1,6 +1,6 @@
 {
-  "version": "1.3.3",
+  "version": "1.4.0",
   "released_at": "2026-12-30",
-  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v1.3.3/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
-  "changelog": "Sua dut diem chuyen tab qua lai giua Bang Thep va Be Tong ca tren Ribbon (nut Bang TKT PRO / TKTP) lan thanh Tab trong Palette (WM_MOUSEACTIVATE + tu huy lenh cho Dim bang ESC)"
+  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v1.4.0/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
+  "changelog": "Be tong luu dau Link Zoom trong Excel (_TKT_BT_CAD_LINK) & tu luu phien theo file .DWG giong Thep + Tu dong tim nguoc len ban ve CAD cho ca file Excel co san (ke ca dang mo song song trong Excel)"
 }
