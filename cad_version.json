@@ -1,6 +1,6 @@
 {
-  "version": "1.5.0",
+  "version": "1.5.1",
   "released_at": "2026-12-30",
-  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v1.5.0/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
-  "changelog": "Them Link TRUC TIEP Excel <-> AutoCAD (TKTPLK / nut Link XL: kich chuot hoac bam mui ten trong Excel co toa do X,Y la AutoCAD tu dong Zoom & to sang ngay ca Thep da diem lan Be Tong!) + Dong bo engine_bin de nap lai Excel Be Tong chuan 100%"
+  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v1.5.1/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
+  "changelog": "Toi uu QA toan dien v1.5.1: sua lech dong Link Excel tren sheet Van khuon, ho tro bang rong 32 cot & so thap phan dau phay VN, giai phong COM Excel sach se va chong lech dong khi chen/xoa dong trong Excel Be Tong"
 }
