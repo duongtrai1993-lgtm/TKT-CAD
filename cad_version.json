@@ -1,6 +1,6 @@
 {
-  "version": "1.2.3",
+  "version": "1.3.0",
   "released_at": "2026-12-30",
-  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v1.2.3/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
-  "changelog": "v1.2.3: Dua nut Ban Quyen & Key va nut Cap Nhat Phien Ban len thanh Ribbon TKT-CAD (hoat dong ngay ca khi chua mo ban ve)."
+  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v1.3.0/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
+  "changelog": "v1.3.0: Them Tab Be Tong rieng (Boc hinh kin tu tru lo mo, Boc Dam/Cot tu doc tiet dien bxh, Mong vat chop cut, Tinh Van khuon, Doi soat Ham luong Thep kg/m3, Zoom to sang bien dang & Xuat Excel Group)."
 }
