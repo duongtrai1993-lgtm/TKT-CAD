@@ -1,6 +1,6 @@
 {
-  "version": "1.3.2",
+  "version": "1.3.3",
   "released_at": "2026-12-30",
-  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v1.3.2/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
-  "changelog": "Sua dut diem chuyen qua lai giua tab Bang Thep va tab Be Tong trong AutoCAD + Ap dung dung mau Bang tinh khoi luong 12 cot QS (Stt, Noi dung, TS ky thuat, Don vi, So luong, Kich thuoc Dai/S-Rong-Cao-SL CK, He so, Tong KL, Ghi chu) co cong thuc Dim dong & sheet Van khuon"
+  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v1.3.3/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
+  "changelog": "Sua dut diem chuyen tab qua lai giua Bang Thep va Be Tong ca tren Ribbon (nut Bang TKT PRO / TKTP) lan thanh Tab trong Palette (WM_MOUSEACTIVATE + tu huy lenh cho Dim bang ESC)"
 }
