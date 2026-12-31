@@ -1,6 +1,6 @@
 {
-  "version": "2.7.0",
+  "version": "2.8.0",
   "released_at": "2026-12-31",
-  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v2.7.0/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
-  "changelog": "v2.7.0: Tach rieng hoan toan thanh nut thao tac chinh theo dung nghiep vu tung tab (Thep, Be Tong, Van Khuon, Tong Hop, Cai Dat); Dua thanh 5 Tab len ngay duoi tieu de, giu duy nhat nut cau noi Link XL gon o goc phai tieu de; Tab Be Tong va Van Khuon co hang nut chinh 4 nut rong rai, tab Cai Dat gon sach."
+  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v2.8.0/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
+  "changelog": "v2.8.0: Ho tro nhap day du SO AM tren tat ca cac cot SL, SL CK, HS, Dai/Rong/Cao, dong con va hop thoai Nhap tay (+ giu nguyen so am khi xuat/nap lai Excel); Tu dong nhay Zoom tuc thi tren AutoCAD ngay khi chon bat ky hang / cau kien nao tren ca 4 bang Thep, Be Tong, Van Khuon va Tong Hop (kem nut bat/tat nhanh Tu Zoom tren tieu de)."
 }
