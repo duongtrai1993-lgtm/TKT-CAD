@@ -1,6 +1,6 @@
 {
-  "version": "2.0.0",
+  "version": "2.1.0",
   "released_at": "2026-12-31",
-  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v2.0.0/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
-  "changelog": "v2.0.0: Tich hop tron bo chuan do boc QS Viet Nam (qs-boc-tach-khoi-luong): Lenh tu dong boc Mat Bang Ket Cau TKTPMB (Shapely: Dam lot long, Phan thieu dam, Tru giao day/thanh dam-dam, Cot/Vach, San, O thong tang X + Map kiem chung #1..#N tren CAD); Bang dieu khien Master 1/0 (H_tang, h_san, TT13/BXD <1m2), 6 thanh phan van khuon dam ma mau QS, sheet doi soat Chi_Tiet_Tru_Giao = 0.000, phim tat Bien/ThongTang/GiaoDam/CongXon trong TKTPBT va Vach loi thang co lo cua."
+  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v2.1.0/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
+  "changelog": "v2.1.0: Nhan dien dam thong minh keo dai toi mat vach/cot (vd D1-51 qua D1-20/D1-52, bo cong xon gia, khu trung lap net chong & loc hatch sao); Tu hieu kich thuoc text dam he cm & mm (50X55->500x550, 25X85->250x850, 20X40->200x400) va hien thi gon tren cot TS KT; Sua o H san / Tru san tu dong cap nhat khoi luong toan bo San & Dam tuc thoi; Hien thi dong con kiem tra Tru giao dam-dam / Phan thieu / Lo mo ngay trong cot Noi dung cong viec (kich vao la CAD tu Zoom & khoanh tron dung tam nut giao, ho tro xoa/them tru giao truc tiep)."
 }
