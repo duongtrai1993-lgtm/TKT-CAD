@@ -1,6 +1,6 @@
 {
-  "version": "2.9.1",
+  "version": "3.0.0",
   "released_at": "2026-12-31",
-  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v2.9.1/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
-  "changelog": "v2.9.1: Them o tich + Cong don (mac dinh BAT, giong tab Thep) ngay tren tab Be Tong -> Quet them vung/tang moi bang Tu Boc MB tu dong cong don noi tiep giu nguyen du lieu cu (tu bo qua trung toa do <=50mm, tu danh tiep Ma # khong trung va ve lai Map phu ca vung cu lan moi)."
+  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v3.0.0/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
+  "changelog": "v3.0.0: Doi ten thuong hieu tren Ribbon va Bang dieu khien sang DT-QS (DT-QS PRO - Boc Khoi Luong CAD); Chia lai thanh Ribbon AutoCAD gon dep thanh 3 cum nghiep vu (Cot Thep | Be Tong & Van Khuon | Excel & He Thong); Bo sung lenh tat DTQS mo nhanh bang (giu nguyen 100% lenh TKTP* va Key ban quyen cu)."
 }
