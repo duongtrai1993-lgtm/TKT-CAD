@@ -1,6 +1,6 @@
 {
-  "version": "2.5.0",
+  "version": "2.6.0",
   "released_at": "2026-12-31",
-  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v2.5.0/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
-  "changelog": "v2.5.0: Nang cap toan bo he thong hien thi 3 chu so thap phan (0.000 / #,##0.000) tren bang Be Tong, bang Van Khuon, Excel BOQ va nhan DIM CAD; Mo khoa sua truc tiep moi so lieu tren ca 2 bang Be Tong va Van Khuon (gom ca dong con tru giao dam-dam, phan thieu, tru san, cong xon, lo mo, ho tro go phep cong vd 4.5+3.2-0.4) tu dong bo tuc thi."
+  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v2.6.0/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
+  "changelog": "v2.6.0: Bo sung lenh boc thu cong 2 diem TKTPBTP (nut '2 Diem' tren tab Be Tong & 'Boc Thu Cong 2D' tren Ribbon): Kich TEN dam tu nhan dien luon Ten + kich thuoc bxh (cm & mm, tu ghep doi ca 2 text roi sat nhau vd D1-24 va (25X85)); Tich chon lien tiep 2 dau (P1->P2) co day chun & nhan +L tren CAD; Dung thao tac kich (Enter/Chuot phai/Esc) tu dong cong tong chieu dai va do thang vao ca 2 bang Be Tong & Van Khuon."
 }
