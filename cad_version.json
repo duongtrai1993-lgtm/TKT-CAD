@@ -1,6 +1,6 @@
 {
-  "version": "2.4.0",
+  "version": "2.5.0",
   "released_at": "2026-12-31",
-  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v2.4.0/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
-  "changelog": "v2.4.0: Sua triet de tru giao van khuon dam-dam theo dung chu nut giao & be rong tiep xuc thuc te (b_tx), khong tru trung chieu day san h_san (h_giao = MAX(0, min(h1,h2) - h_san*G4)) va khong tru mat day dam khi da cat lot long; Tach rieng hoan toan 2 tab doc lap 'Be Tong (m3)' va 'Van Khuon (m2)' trong AutoCAD kem cong tac bat/tat truc tiep va nut xuat Excel rieng tung ban tinh (Ban_tinh_Be_tong.xlsx & Ban_tinh_Van_khuon.xlsx)."
+  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v2.5.0/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
+  "changelog": "v2.5.0: Nang cap toan bo he thong hien thi 3 chu so thap phan (0.000 / #,##0.000) tren bang Be Tong, bang Van Khuon, Excel BOQ va nhan DIM CAD; Mo khoa sua truc tiep moi so lieu tren ca 2 bang Be Tong va Van Khuon (gom ca dong con tru giao dam-dam, phan thieu, tru san, cong xon, lo mo, ho tro go phep cong vd 4.5+3.2-0.4) tu dong bo tuc thi."
 }
