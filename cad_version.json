@@ -1,6 +1,6 @@
 {
-  "version": "2.1.0",
+  "version": "2.2.0",
   "released_at": "2026-12-31",
-  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v2.1.0/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
-  "changelog": "v2.1.0: Nhan dien dam thong minh keo dai toi mat vach/cot (vd D1-51 qua D1-20/D1-52, bo cong xon gia, khu trung lap net chong & loc hatch sao); Tu hieu kich thuoc text dam he cm & mm (50X55->500x550, 25X85->250x850, 20X40->200x400) va hien thi gon tren cot TS KT; Sua o H san / Tru san tu dong cap nhat khoi luong toan bo San & Dam tuc thoi; Hien thi dong con kiem tra Tru giao dam-dam / Phan thieu / Lo mo ngay trong cot Noi dung cong viec (kich vao la CAD tu Zoom & khoanh tron dung tam nut giao, ho tro xoa/them tru giao truc tiep)."
+  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v2.2.0/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
+  "changelog": "v2.2.0: Nang cap ghep dam thong minh theo ranh Track-Bridging + nhan dien loi vach chu U/L (2*Area/Perim) giup dam nhu D1-51(50X55) tu keo du lot long vach-vach (khong bi hut khi 1 mep bi cat boi D1-20/D1-52), tach rieng chinh xac Phan thieu dam khong tinh dup, toi uu toc do O(N log N); Hien thi truc tiep duong DIM kich thuoc L/b, nhan BT/VK va diem Tru giao/Phan thieu ngay tren mat bang CAD khi Zoom cau kien; Hoi thay the sach du lieu Tu boc MB cu."
 }
