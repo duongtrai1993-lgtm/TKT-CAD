@@ -1,6 +1,6 @@
 {
-  "version": "2.6.0",
+  "version": "2.7.0",
   "released_at": "2026-12-31",
-  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v2.6.0/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
-  "changelog": "v2.6.0: Bo sung lenh boc thu cong 2 diem TKTPBTP (nut '2 Diem' tren tab Be Tong & 'Boc Thu Cong 2D' tren Ribbon): Kich TEN dam tu nhan dien luon Ten + kich thuoc bxh (cm & mm, tu ghep doi ca 2 text roi sat nhau vd D1-24 va (25X85)); Tich chon lien tiep 2 dau (P1->P2) co day chun & nhan +L tren CAD; Dung thao tac kich (Enter/Chuot phai/Esc) tu dong cong tong chieu dai va do thang vao ca 2 bang Be Tong & Van Khuon."
+  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v2.7.0/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
+  "changelog": "v2.7.0: Tach rieng hoan toan thanh nut thao tac chinh theo dung nghiep vu tung tab (Thep, Be Tong, Van Khuon, Tong Hop, Cai Dat); Dua thanh 5 Tab len ngay duoi tieu de, giu duy nhat nut cau noi Link XL gon o goc phai tieu de; Tab Be Tong va Van Khuon co hang nut chinh 4 nut rong rai, tab Cai Dat gon sach."
 }
