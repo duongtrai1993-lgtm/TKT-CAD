@@ -1,6 +1,6 @@
 {
-  "version": "2.8.0",
+  "version": "2.9.0",
   "released_at": "2026-12-31",
-  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v2.8.0/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
-  "changelog": "v2.8.0: Ho tro nhap day du SO AM tren tat ca cac cot SL, SL CK, HS, Dai/Rong/Cao, dong con va hop thoai Nhap tay (+ giu nguyen so am khi xuat/nap lai Excel); Tu dong nhay Zoom tuc thi tren AutoCAD ngay khi chon bat ky hang / cau kien nao tren ca 4 bang Thep, Be Tong, Van Khuon va Tong Hop (kem nut bat/tat nhanh Tu Zoom tren tieu de)."
+  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v2.9.0/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
+  "changelog": "v2.9.0: Tach rieng cot Ma # tren ca bang AutoCAD (Be Tong, Van Khuon) lan Excel (cot M) de cot Noi dung cong viec sach gon khong con #; Them o nhap truc tiep H tang (cao do Cot/Vach), H san, Tru san va tich chon Cot/Vach tru H san ngay tren bang Be Tong + gan cong thuc dong =H_tang-h_san_tru tren Excel; Sua dau cham thua (1. -> 1) o cot So luong Excel."
 }
