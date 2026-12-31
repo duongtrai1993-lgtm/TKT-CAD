@@ -1,6 +1,6 @@
 {
-  "version": "2.3.0",
+  "version": "2.4.0",
   "released_at": "2026-12-31",
-  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v2.3.0/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
-  "changelog": "v2.3.0: Bo sung co che quy nguoc tu Dien tich thuc (S) khi khong kiem soat duoc theo duong PL: Tu boc MB tu dong tinh S*H & P*H cho loi thang chu U/L & cot chu L/T (khong nhan nham khung bao LxW), quy nguoc L=S/b cho dam da giac kin / hinh bat quy tac; Them phim tat DienTich (Quy S->L) trong TKTPBT va che do Kich diem do vung kin (TraceBoundary) trong TKTPBTA; Hien thi thong so S/P & (Quy S/b) khi Zoom CAD."
+  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v2.4.0/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
+  "changelog": "v2.4.0: Sua triet de tru giao van khuon dam-dam theo dung chu nut giao & be rong tiep xuc thuc te (b_tx), khong tru trung chieu day san h_san (h_giao = MAX(0, min(h1,h2) - h_san*G4)) va khong tru mat day dam khi da cat lot long; Tach rieng hoan toan 2 tab doc lap 'Be Tong (m3)' va 'Van Khuon (m2)' trong AutoCAD kem cong tac bat/tat truc tiep va nut xuat Excel rieng tung ban tinh (Ban_tinh_Be_tong.xlsx & Ban_tinh_Van_khuon.xlsx)."
 }
