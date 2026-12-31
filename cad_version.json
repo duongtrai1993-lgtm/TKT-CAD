@@ -1,6 +1,6 @@
 {
-  "version": "2.2.0",
+  "version": "2.3.0",
   "released_at": "2026-12-31",
-  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v2.2.0/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
-  "changelog": "v2.2.0: Nang cap ghep dam thong minh theo ranh Track-Bridging + nhan dien loi vach chu U/L (2*Area/Perim) giup dam nhu D1-51(50X55) tu keo du lot long vach-vach (khong bi hut khi 1 mep bi cat boi D1-20/D1-52), tach rieng chinh xac Phan thieu dam khong tinh dup, toi uu toc do O(N log N); Hien thi truc tiep duong DIM kich thuoc L/b, nhan BT/VK va diem Tru giao/Phan thieu ngay tren mat bang CAD khi Zoom cau kien; Hoi thay the sach du lieu Tu boc MB cu."
+  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v2.3.0/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
+  "changelog": "v2.3.0: Bo sung co che quy nguoc tu Dien tich thuc (S) khi khong kiem soat duoc theo duong PL: Tu boc MB tu dong tinh S*H & P*H cho loi thang chu U/L & cot chu L/T (khong nhan nham khung bao LxW), quy nguoc L=S/b cho dam da giac kin / hinh bat quy tac; Them phim tat DienTich (Quy S->L) trong TKTPBT va che do Kich diem do vung kin (TraceBoundary) trong TKTPBTA; Hien thi thong so S/P & (Quy S/b) khi Zoom CAD."
 }
