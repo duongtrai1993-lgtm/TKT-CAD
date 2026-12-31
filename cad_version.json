@@ -1,6 +1,6 @@
 {
-  "version": "1.5.1",
-  "released_at": "2026-12-30",
-  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v1.5.1/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
-  "changelog": "Toi uu QA toan dien v1.5.1: sua lech dong Link Excel tren sheet Van khuon, ho tro bang rong 32 cot & so thap phan dau phay VN, giai phong COM Excel sach se va chong lech dong khi chen/xoa dong trong Excel Be Tong"
+  "version": "2.0.0",
+  "released_at": "2026-12-31",
+  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v2.0.0/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
+  "changelog": "v2.0.0: Tich hop tron bo chuan do boc QS Viet Nam (qs-boc-tach-khoi-luong): Lenh tu dong boc Mat Bang Ket Cau TKTPMB (Shapely: Dam lot long, Phan thieu dam, Tru giao day/thanh dam-dam, Cot/Vach, San, O thong tang X + Map kiem chung #1..#N tren CAD); Bang dieu khien Master 1/0 (H_tang, h_san, TT13/BXD <1m2), 6 thanh phan van khuon dam ma mau QS, sheet doi soat Chi_Tiet_Tru_Giao = 0.000, phim tat Bien/ThongTang/GiaoDam/CongXon trong TKTPBT va Vach loi thang co lo cua."
 }
