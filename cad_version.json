@@ -1,6 +1,6 @@
 {
-  "version": "2.9.0",
+  "version": "2.9.1",
   "released_at": "2026-12-31",
-  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v2.9.0/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
-  "changelog": "v2.9.0: Tach rieng cot Ma # tren ca bang AutoCAD (Be Tong, Van Khuon) lan Excel (cot M) de cot Noi dung cong viec sach gon khong con #; Them o nhap truc tiep H tang (cao do Cot/Vach), H san, Tru san va tich chon Cot/Vach tru H san ngay tren bang Be Tong + gan cong thuc dong =H_tang-h_san_tru tren Excel; Sua dau cham thua (1. -> 1) o cot So luong Excel."
+  "zip_url": "https://github.com/duongtrai1993-lgtm/TKT-CAD/releases/download/cad-v2.9.1/TKT_CAD_PRO_AutoCAD2027_Setup.zip",
+  "changelog": "v2.9.1: Them o tich + Cong don (mac dinh BAT, giong tab Thep) ngay tren tab Be Tong -> Quet them vung/tang moi bang Tu Boc MB tu dong cong don noi tiep giu nguyen du lieu cu (tu bo qua trung toa do <=50mm, tu danh tiep Ma # khong trung va ve lai Map phu ca vung cu lan moi)."
 }
